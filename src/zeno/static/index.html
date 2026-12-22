@@ -1,0 +1,71 @@
+<!doctype html>
+<html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Zeno — Your personal agent</title><link rel="stylesheet" href="/static/style.css">
+<script src="/static/app.js" defer></script></head>
+<body>
+<div class="app-shell">
+  <aside class="sidebar">
+    <a href="/" class="brand" aria-label="Zeno home"><span class="brand-mark">z</span>Zeno<span class="alpha">ALPHA</span></a>
+    <button id="new-task" class="new-task"><span>＋</span> New task</button>
+    <div class="nav-label">WORKSPACE</div>
+    <div class="nav-item selected"><span>◫</span> Your computer <span class="live-dot"></span></div>
+    <div class="nav-label history-label">RECENT TASKS</div><div id="history" class="history"><p>Your first task starts here.</p></div>
+    <div class="sidebar-bottom"><div class="profile-avatar">A</div><div><strong>Your workspace</strong><span>Private · single user</span></div></div>
+  </aside>
+  <main class="main">
+    <header class="topbar"><div><span class="breadcrumb">Workspace</span><span class="slash">/</span><strong>Your computer</strong></div>
+      <div class="model-pill"><span class="live-dot"></span><span id="model-label">Claude Haiku 5.5</span></div></header>
+    <section class="page-heading"><div><div class="eyebrow">A LITTLE DIRECTION. REAL PROGRESS.</div>
+      <h1>What can I take off your plate?</h1><p>Give Zeno a task. Follow along while it gets to work.</p></div>
+      <span class="environment-pill" id="computer-label">Connecting…</span></section>
+    <div class="workspace-grid">
+      <section class="task-panel" aria-label="Task conversation">
+        <div class="panel-heading"><span class="small-spark">✳</span><strong>Let’s make progress</strong><span id="status" class="status">Ready</span></div>
+        <div class="conversation" id="conversation">
+          <div class="welcome"><div class="welcome-symbol">✳</div><h2>Your next task, handled.</h2>
+            <p>Start small. Tell me what you’d like done, and I’ll work through it one step at a time.</p></div>
+          <button class="suggestion" id="practice"><span>◈</span><div><strong>Try a practice task</strong><small>Write and save a note in the test browser</small></div><span>↗</span></button>
+          <div id="task-prompt" class="task-prompt hidden"></div>
+          <div id="timeline" class="timeline" aria-live="polite"></div>
+          <div id="result" class="result hidden"></div>
+        </div>
+        <div id="approval" class="approval hidden"><strong>Your input is needed</strong><p id="approval-question"></p>
+          <pre id="approval-action"></pre><label class="sr-only" for="reply">Reply to Zeno</label>
+          <input id="reply" placeholder="Add a reply, if needed…"><div class="approval-buttons">
+          <button id="deny" class="button secondary">Decline</button><button id="approve" class="button primary">Approve / send</button></div></div>
+        <form id="task-form" class="composer"><label class="sr-only" for="prompt">Describe your task</label>
+          <textarea id="prompt" placeholder="Ask Zeno to do something…" rows="3" maxlength="6000" required></textarea>
+          <div class="composer-bottom"><label class="mode-label"><select id="mode" aria-label="Action approval mode">
+            <option value="review">Review each action</option><option value="autonomous">Act autonomously</option></select></label>
+            <button id="send" class="send" type="submit" aria-label="Start task">↑</button></div>
+          <p class="mode-help" id="mode-help">You approve each mouse or keyboard action.</p>
+        </form>
+      </section>
+      <section class="computer-panel" aria-label="Agent computer">
+        <div class="panel-heading desktop-heading"><div><span class="live-dot"></span><strong>Computer view</strong></div>
+          <div class="desktop-controls"><button id="pause" class="button secondary" disabled>Ⅱ Pause</button>
+            <button id="stop" class="button stop" disabled>■ Stop</button></div></div>
+        <div class="browser-bar"><span class="window-dots"><i></i><i></i><i></i></span><span id="view-label">Zeno’s isolated browser</span><span class="screen-badge">LIVE</span></div>
+        <div class="screen-wrap" id="screen-wrap"><img id="screen" alt="Live screenshot of Zeno’s assigned computer" draggable="false">
+          <div id="screen-placeholder">Your computer view will appear here.</div></div>
+        <div class="screen-caption"><span id="screen-caption"><span class="live-dot"></span>Observing · screen updates every second</span>
+          <span id="steps">0 / 24 steps</span></div>
+        <div class="manual-controls"><div><strong>Take the wheel</strong><p>Pause Zeno, then click the screen to interact.</p></div>
+          <div class="manual-buttons"><button class="button secondary manual-key" data-keys="ENTER">Enter</button>
+            <button class="button secondary manual-key" data-keys="TAB">Tab</button><button class="button secondary manual-key" data-keys="ESC">Esc</button>
+            <button class="button secondary manual-key" data-keys="CTRL,L">Address bar</button></div>
+          <form id="manual-form"><input id="manual-text" aria-label="Text to type on the computer" placeholder="Type text on the computer…" maxlength="8000">
+            <button class="button secondary" type="submit">Type ↗</button></form>
+        </div>
+        <div class="session-note"><span>◇</span><p><strong>You’re in control.</strong> Review mode pauses before every input. Autonomous mode lets Zeno act within this task; keep its screen in view.</p></div>
+      </section>
+    </div>
+    <footer>Zeno <span>·</span> Your independent personal agent <span>·</span> Early prototype</footer>
+  </main>
+</div>
+<div id="toast" class="toast hidden" role="alert"></div>
+<div id="connect" class="connect-overlay hidden"><form id="connect-form" class="connect-card"><span class="brand-mark">z</span><h2>Connect to your Zeno</h2>
+  <p>Open the private dashboard link shown when you start Zeno, or enter its session code below.</p>
+  <input id="access-token" type="password" autocomplete="off" aria-label="Session code" placeholder="Session code" required>
+  <button class="button primary" type="submit">Connect</button><small>This is the dashboard session code, never your AI API key.</small></form></div>
+</body></html>

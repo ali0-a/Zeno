@@ -1,0 +1,37 @@
+[build-system]
+requires = ["hatchling>=1.27,<2"]
+build-backend = "hatchling.build"
+
+[project]
+name = "zeno-agent"
+version = "0.1.0"
+description = "A personal computer agent powered by Claude Haiku 5.5 through OpenRouter"
+requires-python = ">=3.12"
+dependencies = [
+  "fastapi>=0.168,<0.169", "uvicorn>=0.58,<0.59", "httpx>=0.29,<0.30",
+  "pydantic>=2.14,<3", "pillow>=13,<14", "python-dotenv>=1.2,<2", "truststore>=0.10,<0.11",
+]
+
+[project.optional-dependencies]
+browser = ["playwright>=1.66,<1.67"]
+native = ["pyautogui>=0.9.54,<1"]
+dev = ["pytest>=9.2,<10", "pytest-asyncio>=1.5,<2", "ruff>=0.17,<0.18"]
+
+[project.scripts]
+zeno = "zeno.__main__:main"
+
+[tool.hatch.build.targets.wheel]
+packages = ["src/zeno"]
+
+[tool.pytest.ini_options]
+asyncio_mode = "auto"
+asyncio_default_fixture_loop_scope = "function"
+testpaths = ["tests"]
+pythonpath = ["src"]
+
+[tool.ruff]
+target-version = "py312"
+line-length = 110
+
+[tool.ruff.lint]
+select = ["E", "F", "I"]

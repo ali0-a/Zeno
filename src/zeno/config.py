@@ -1,0 +1,45 @@
+from __future__ import annotations
+
+import os
+import secrets
+from dataclasses import dataclass, field
+from pathlib import Path
+
+from dotenv import dotenv_values
+
+MODEL = "anthropic/claude-haiku-5.5"
+
+
+@dataclass(repr=False)
+class Settings:
+    api_key: str = field(default="", repr=False)
+    model: str = MODEL
+    backend: str = "browser"
+    data_dir: Path = Path("data")
+    worker_url: str = "http://127.0.0.1:8001"
+    worker_token: str = field(default="", repr=False)
+    access_token: str = field(default_factory=lambda: secrets.token_urlsafe(32), repr=False)
+    max_steps: int = 24
+    max_seconds: float = 300
+
+    @classmethod
+    def load(cls, env_file: Path | None = None) -> Settings:
+        values = dict(dotenv_values(env_file or ".env.local"))
+        values.update(os.environ)
+        key = values.get("OPENROUTER_API_KEY") or ""
+        # Compatibility with the initial setup instructions, only for an OpenRouter key.
+        legacy = values.get("OPENAI_API_KEY") or ""
+        if not key and legacy.startswith("sk-or-"):
+            key = legacy
+        token = values.get("ZENO_WORKER_TOKEN") or ""
+        token_file = values.get("ZENO_WORKER_TOKEN_FILE")
+        if token_file:
+            token = Path(token_file).read_text().strip()
+        return cls(
+            api_key=key,
+            model=values.get("ZENO_MODEL") or MODEL,
+            backend=values.get("ZENO_BACKEND") or "browser",
+            data_dir=Path(values.get("ZENO_DATA_DIR") or "data"),
+            worker_url=values.get("ZENO_WORKER_URL") or "http://127.0.0.1:8001",
+            worker_token=token,
+        )

@@ -1,0 +1,328 @@
+from __future__ import annotations
+
+import asyncio
+import json
+import os
+import time
+import uuid
+from dataclasses import dataclass, field
+from datetime import datetime, timezone
+
+from pydantic import ValidationError
+
+from .config import Settings
+from .desktop import Desktop, DesktopError
+from .provider import SYSTEM, ProviderError
+from .schemas import Action, Frame, TaskRequest
+
+ACTIVE = {"running", "paused", "awaiting_approval", "stopping"}
+
+
+class Halt(Exception):
+    pass
+
+
+class LimitReached(Exception):
+    pass
+
+
+@dataclass
+class Job:
+    prompt: str
+    mode: str
+    id: str = field(default_factory=lambda: uuid.uuid4().hex)
+    status: str = "running"
+    steps: int = 0
+    summary: str = ""
+    pending: dict | None = None
+    events: list[dict] = field(default_factory=list)
+    stop: asyncio.Event = field(default_factory=asyncio.Event)
+    resume: asyncio.Event = field(default_factory=asyncio.Event)
+    decision: asyncio.Event = field(default_factory=asyncio.Event)
+    answer: str = ""
+    created: float = field(default_factory=time.time)
+    deadline: float = 0
+    revision: int = 0
+
+    def public(self) -> dict:
+        return {
+            key: getattr(self, key)
+            for key in (
+                "id",
+                "prompt",
+                "mode",
+                "status",
+                "steps",
+                "summary",
+                "pending",
+                "events",
+                "created",
+            )
+        }
+
+
+class Engine:
+    def __init__(self, settings: Settings, desktop: Desktop, provider):
+        self.settings, self.desktop, self.provider = settings, desktop, provider
+        self.jobs: dict[str, Job] = {}
+        self.current: Job | None = None
+        self.runner: asyncio.Task | None = None
+        self.start_lock = asyncio.Lock()
+        self.control_lock = asyncio.Lock()
+        self.settings.data_dir.mkdir(parents=True, exist_ok=True, mode=0o700)
+        self.journal = self.settings.data_dir / "tasks.jsonl"
+
+    def event(self, job: Job, kind: str, message: str, action: dict | None = None) -> None:
+        job.events.append(
+            {"at": datetime.now(timezone.utc).isoformat(), "kind": kind, "message": message, "action": action}
+        )
+
+    async def start(self, request: TaskRequest) -> Job:
+        async with self.start_lock:
+            if self.runner and not self.runner.done():
+                raise ValueError("A task is already active. Stop it before starting another.")
+            if self.desktop.unavailable:
+                raise ValueError("Restart the desktop after the uncertain action result.")
+            job = Job(prompt=request.prompt, mode=request.mode)
+            job.resume.set()
+            job.deadline = time.monotonic() + self.settings.max_seconds
+            self.jobs[job.id] = self.current = job
+            # Keep an in-memory window; the private journal retains finished task summaries.
+            if len(self.jobs) > 100:
+                self.jobs.pop(next(iter(self.jobs)))
+            self.event(job, "started", f"Task started in {job.mode} mode.")
+            self.runner = asyncio.create_task(self.run(job))
+            return job
+
+    async def checkpoint(self, job: Job) -> None:
+        if job.stop.is_set():
+            raise Halt
+        remaining = job.deadline - time.monotonic()
+        if remaining <= 0:
+            raise LimitReached
+        try:
+            await asyncio.wait_for(job.resume.wait(), timeout=remaining)
+        except TimeoutError:
+            raise LimitReached from None
+        if job.stop.is_set():
+            raise Halt
+        if time.monotonic() >= job.deadline:
+            raise LimitReached
+
+    async def ask(self, job: Job, prompt: str, action: Action | None = None) -> str:
+        await self.checkpoint(job)
+        job.answer = ""
+        job.decision.clear()
+        # Show the actual proposed text to the authenticated reviewer, but never persist it in events.
+        job.pending = {"question": prompt, "action": action.model_dump(exclude_none=True) if action else None}
+        job.status = "awaiting_approval"
+        self.event(job, "approval", prompt, action.public() if action else None)
+        try:
+            await asyncio.wait_for(job.decision.wait(), timeout=max(0.01, job.deadline - time.monotonic()))
+        except TimeoutError:
+            raise LimitReached from None
+        job.pending = None
+        await self.checkpoint(job)
+        job.status = "running"
+        return job.answer
+
+    async def infer(self, job: Job, messages: list[dict]) -> dict:
+        call = asyncio.create_task(self.provider.complete(messages))
+        stop = asyncio.create_task(job.stop.wait())
+        try:
+            done, _ = await asyncio.wait(
+                {call, stop},
+                timeout=max(0, job.deadline - time.monotonic()),
+                return_when=asyncio.FIRST_COMPLETED,
+            )
+            if job.stop.is_set():
+                raise Halt
+            if call not in done:
+                raise LimitReached
+            return call.result()
+        finally:
+            for task in (call, stop):
+                if not task.done():
+                    task.cancel()
+            await asyncio.gather(call, stop, return_exceptions=True)
+
+    @staticmethod
+    def observation(frame: Frame) -> dict:
+        return {
+            "role": "user",
+            "content": [
+                {
+                    "type": "text",
+                    "text": f"Current screenshot: {frame.width} by {frame.height} pixels. "
+                    "Inspect the result before the next action. In browser preview: CTRL+L, type URL, ENTER.",
+                },
+                {"type": "image_url", "image_url": {"url": frame.url}},
+            ],
+        }
+
+    async def run(self, job: Job) -> None:
+        messages = [{"role": "system", "content": SYSTEM}, {"role": "user", "content": job.prompt}]
+        try:
+            for step in range(self.settings.max_steps):
+                await self.checkpoint(job)
+                job.steps = step + 1
+                revision = job.revision
+                messages.append(self.observation(await self.desktop.screenshot()))
+                self.event(job, "thinking", "Inspecting the screen and choosing the next step.")
+                message = await self.infer(job, messages)
+                await self.checkpoint(job)
+                if revision != job.revision:
+                    messages.append(
+                        {
+                            "role": "user",
+                            "content": "The user changed the screen during takeover. "
+                            "Discard your previous plan and inspect this new screenshot.",
+                        }
+                    )
+                    messages.append(self.observation(await self.desktop.screenshot()))
+                    continue
+                calls = message.get("tool_calls") or []
+                content = message.get("content")
+                if not calls:
+                    job.summary = (
+                        content if isinstance(content, str) and content.strip() else "No result returned."
+                    )
+                    job.status = "completed"
+                    self.event(job, "result", "Agent finished. Review the screen to confirm the result.")
+                    return
+                ids = [call.get("id") for call in calls]
+                if len(calls) > 8 or not all(ids) or len(set(ids)) != len(ids):
+                    raise ProviderError("Invalid tool-call batch; no actions from this batch were executed.")
+                messages.append(message)
+                call = calls[0]
+                name = call["function"]["name"]
+                arguments = json.loads(call["function"]["arguments"])
+                if name == "ask_user":
+                    if set(arguments) != {"question"} or not isinstance(arguments["question"], str):
+                        raise ValueError("Invalid approval request.")
+                    question = arguments["question"][:2000]
+                    answer = await self.ask(job, question)
+                    result = "User response: " + answer
+                elif name == "computer":
+                    action = Action.model_validate(arguments)
+                    frame = await self.desktop.screenshot()
+                    action.check_bounds(frame.width, frame.height)
+                    approved = True
+                    if action.mutates and job.mode == "review":
+                        answer = await self.ask(job, f"Allow {action.action} on this computer?", action)
+                        approved = answer.strip().lower() in {"approve", "yes"}
+                    if not approved:
+                        result = "User denied this action. Do not repeat it without new permission."
+                        self.event(job, "denied", f"User declined {action.action}.")
+                    else:
+                        await self.checkpoint(job)
+                        async with self.control_lock:
+                            if job.stop.is_set():
+                                raise Halt
+                            if time.monotonic() >= job.deadline:
+                                raise LimitReached
+                            if not job.resume.is_set() or revision != job.revision:
+                                result = "Screen changed. Action discarded; replan from the screenshot."
+                            else:
+                                self.event(job, "action", f"Executing {action.action}.", action.public())
+                                await self.desktop.execute(action)
+                                result = "Action acknowledged. Inspect the fresh screenshot."
+                else:
+                    raise ValueError("Unsupported tool requested.")
+                messages.append({"role": "tool", "tool_call_id": call["id"], "content": result})
+                # Haiku can batch calls even without a parallel-tool parameter. Admit only the first.
+                # Acknowledge every remaining ID as not executed so the next turn can safely replan.
+                for deferred in calls[1:]:
+                    messages.append(
+                        {
+                            "role": "tool",
+                            "tool_call_id": deferred["id"],
+                            "content": "Not executed: inspect the new screenshot "
+                            "and request this action again if needed.",
+                        }
+                    )
+                if len(calls) > 1:
+                    self.event(
+                        job, "observing", "Deferred extra suggested actions until the next screenshot."
+                    )
+                await self.checkpoint(job)
+                # Limit image context, preserving all text/tool IDs and the latest three screenshots.
+                images = [item for item in messages if isinstance(item.get("content"), list)]
+                for item in images[:-3]:
+                    item["content"] = [part for part in item["content"] if part.get("type") != "image_url"]
+            raise LimitReached
+        except Halt:
+            job.status = "stopped"
+            self.event(job, "stopped", "Stopped. No further input will be sent.")
+        except LimitReached:
+            job.status = "limit_reached"
+            job.summary = "Task reached its step or time limit. Inspect the screen before starting another."
+            self.event(job, "limit", job.summary)
+        except (ProviderError, DesktopError) as error:
+            job.status = "failed"
+            job.summary = str(error)
+            self.event(job, "error", job.summary)
+        except (ValueError, ValidationError, KeyError, TypeError):
+            job.status = "failed"
+            job.summary = "An invalid model action was rejected. Inspect the screen before trying again."
+            self.event(job, "error", job.summary)
+        except Exception:
+            job.status = "failed"
+            job.summary = "The desktop operation failed. Inspect its state; the action was not retried."
+            self.event(job, "error", job.summary)
+        finally:
+            job.pending = None
+            record = job.public()
+            # Private runtime history, never committed or included in source exports.
+            fd = os.open(self.journal, os.O_WRONLY | os.O_CREAT | os.O_APPEND, 0o600)
+            with os.fdopen(fd, "a") as file:
+                file.write(json.dumps(record) + "\n")
+
+    def pause(self, job: Job) -> None:
+        if job.status != "running":
+            raise ValueError("Only a running task can be paused.")
+        job.resume.clear()
+        job.revision += 1
+        job.status = "paused"
+        self.event(
+            job, "paused", "Paused. An input already in progress may finish before control is returned."
+        )
+
+    def resume(self, job: Job) -> None:
+        if job.status != "paused":
+            raise ValueError("This task is not paused.")
+        job.status = "running"
+        job.resume.set()
+        self.event(job, "resumed", "Task resumed.")
+
+    def decide(self, job: Job, answer: str) -> None:
+        if job.status != "awaiting_approval" or job.decision.is_set():
+            raise ValueError("No pending approval request.")
+        job.answer = answer[:4000]
+        job.decision.set()
+
+    def stop(self, job: Job) -> None:
+        if job.status not in ACTIVE:
+            raise ValueError("Task is already finished.")
+        job.status = "stopping"
+        job.stop.set()
+        job.resume.set()
+        job.decision.set()
+
+    async def manual(self, action: Action) -> None:
+        async with self.control_lock:
+            if self.current and self.current.status in ACTIVE and self.current.status != "paused":
+                raise ValueError("Pause the agent before taking control.")
+            await self.desktop.execute(action)
+            if self.current:
+                self.current.revision += 1
+                self.event(self.current, "manual", "User provided manual input.", action.public())
+
+    async def close(self) -> None:
+        if self.current and self.current.status in ACTIVE:
+            self.stop(self.current)
+        if self.runner:
+            # Await admitted input; cancelling a waiter does not stop a native input thread.
+            await self.runner
+        await self.provider.close()
+        await self.desktop.close()

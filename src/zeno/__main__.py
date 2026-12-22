@@ -17,13 +17,16 @@ def main():
     parser.add_argument(
         "--container", action="store_true", help="Listen on the container network; publish to loopback only."
     )
-    parser.add_argument("--allow-native", action="store_true", help="Allow control of this Windows desktop.")
+    parser.add_argument("--allow-native", action="store_true", help="Enable personal desktop control.")
     args = parser.parse_args()
     settings = Settings.load(args.env_file)
     if args.backend:
         settings.backend = args.backend
     if settings.backend == "native" and not args.allow_native:
         parser.error("Native desktop control requires the explicit --allow-native flag.")
+    if args.allow_native and args.container:
+        parser.error("Personal desktop control requires a local, loopback-only dashboard.")
+    settings.allow_native = args.allow_native
     print(f"\nZeno · {settings.model}")
     print(f"Private dashboard: http://127.0.0.1:{args.port}/#token={settings.access_token}")
     print("Keep this session link private. Ctrl+C shuts down the agent.\n", flush=True)

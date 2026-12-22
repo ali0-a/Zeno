@@ -9,7 +9,9 @@ from pydantic import BaseModel, ConfigDict, Field, model_validator
 
 class Action(BaseModel):
     model_config = ConfigDict(extra="forbid", strict=True)
-    action: Literal["screenshot", "click", "double_click", "move", "drag", "type", "key", "scroll", "wait"]
+    action: Literal[
+        "screenshot", "click", "double_click", "right_click", "move", "drag", "type", "key", "scroll", "wait"
+    ]
     x: int | None = Field(default=None, ge=0)
     y: int | None = Field(default=None, ge=0)
     end_x: int | None = Field(default=None, ge=0)
@@ -29,7 +31,7 @@ class Action(BaseModel):
 
     @model_validator(mode="after")
     def required_arguments(self) -> Action:
-        if self.action in {"click", "double_click", "move", "drag", "scroll"}:
+        if self.action in {"click", "double_click", "right_click", "move", "drag", "scroll"}:
             if self.x is None or self.y is None:
                 raise ValueError("This action needs screenshot x and y coordinates.")
         if self.action == "drag" and (self.end_x is None or self.end_y is None):
@@ -170,3 +172,15 @@ class RememberPreference(Preference):
 class RecallRequest(BaseModel):
     model_config = ConfigDict(extra="forbid", str_strip_whitespace=True)
     query: str = Field(min_length=1, max_length=500)
+
+
+class MacAppAction(BaseModel):
+    model_config = ConfigDict(extra="forbid", str_strip_whitespace=True)
+    action: Literal["list", "open"]
+    app: str | None = Field(default=None, min_length=1, max_length=120)
+
+    @model_validator(mode="after")
+    def check_app(self) -> MacAppAction:
+        if self.action == "open" and not self.app:
+            raise ValueError("Choose the application name from list.")
+        return self

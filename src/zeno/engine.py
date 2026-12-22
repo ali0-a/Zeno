@@ -12,13 +12,14 @@ from pathlib import Path
 from pydantic import ValidationError
 
 from .config import Settings
-from .desktop import BrowserDesktop, Desktop, DesktopError
+from .desktop import BrowserDesktop, Desktop, DesktopError, NativeDesktop
 from .memory import Memory, relevant_tasks
 from .provider import SYSTEM, ProviderError
 from .schemas import (
     Action,
     BrowseAction,
     Frame,
+    MacAppAction,
     PlanUpdate,
     RecallRequest,
     RememberPreference,
@@ -307,6 +308,7 @@ class Engine:
 
     async def run(self, job: Job) -> None:
         context = self.conversation_context(job)
+        context["assigned_computer"] = self.desktop.name
         messages = [
             {"role": "system", "content": SYSTEM},
             {
@@ -322,8 +324,10 @@ class Engine:
                 await self.checkpoint(job)
                 job.steps = step + 1
                 revision = job.revision
+                observed_frame = None
                 if job.used_computer:
-                    messages.append(self.observation(await self.desktop.screenshot()))
+                    observed_frame = await self.desktop.screenshot()
+                    messages.append(self.observation(observed_frame))
                 self.event(job, "thinking", "Inspecting the screen and choosing the next step.")
                 message = await self.infer(job, messages)
                 await self.checkpoint(job)
@@ -362,14 +366,19 @@ class Engine:
                     result = "User response: " + answer
                 elif name == "computer":
                     action = Action.model_validate(arguments)
+                    needs_observation = (
+                        isinstance(self.desktop, NativeDesktop) and action.mutates and not job.used_computer
+                    )
                     job.used_computer = True
                     frame = await self.desktop.screenshot()
                     action.check_bounds(frame.width, frame.height)
                     approved = True
-                    if action.mutates and job.mode == "review":
+                    if action.mutates and job.mode == "review" and not needs_observation:
                         answer = await self.ask(job, f"Allow {action.action} on this computer?", action)
                         approved = answer.strip().lower() in {"approve", "yes"}
-                    if not approved:
+                    if needs_observation:
+                        result = "Observe the personal computer before sending input. No action executed."
+                    elif not approved:
                         result = "User denied this action. Do not repeat it without new permission."
                         self.event(job, "denied", f"User declined {action.action}.")
                     else:
@@ -381,6 +390,17 @@ class Engine:
                                 raise LimitReached
                             if not job.resume.is_set() or revision != job.revision:
                                 result = "Screen changed. Action discarded; replan from the screenshot."
+                            elif (
+                                isinstance(self.desktop, NativeDesktop)
+                                and action.mutates
+                                and observed_frame is not None
+                                and not self.desktop.same_screen(
+                                    observed_frame, await self.desktop.screenshot()
+                                )
+                            ):
+                                result = (
+                                    "The desktop changed since observation. No input sent. Re-observe it."
+                                )
                             else:
                                 self.event(job, "action", f"Executing {action.action}.", action.public())
                                 await self.desktop.execute(action)
@@ -431,6 +451,40 @@ class Engine:
                         result = "Preference saved for future conversations."
                     except ValueError as error:
                         result = str(error)
+                elif name == "mac_app":
+                    if not isinstance(self.desktop, NativeDesktop) or self.settings.backend != "native":
+                        result = "The personal Mac desktop is not selected. Use the assigned environment."
+                    else:
+                        app_action = MacAppAction.model_validate(arguments)
+                        approved = True
+                        if app_action.action == "open" and job.mode == "review":
+                            approved = (
+                                await self.ask(job, f"Open {app_action.app} on your Mac?")
+                            ).strip().lower() in {"approve", "yes"}
+                        await self.checkpoint(job)
+                        async with self.control_lock:
+                            if job.stop.is_set():
+                                raise Halt
+                            if time.monotonic() >= job.deadline:
+                                raise LimitReached
+                            if not approved:
+                                result = "User declined opening the application."
+                            elif not job.resume.is_set() or revision != job.revision:
+                                result = "Computer changed. Inspect its present state and replan."
+                            else:
+                                job.used_computer = True
+                                self.event(
+                                    job,
+                                    "action",
+                                    "Mac: "
+                                    + app_action.action
+                                    + (f" {app_action.app}" if app_action.app else " applications"),
+                                )
+                                result = json.dumps(
+                                    await self.desktop.mac_app(
+                                        app_action.app if app_action.action == "open" else None
+                                    )
+                                )
                 elif name == "recall_tasks":
                     lookup = RecallRequest.model_validate(arguments)
                     result = (

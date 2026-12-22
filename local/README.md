@@ -1,4 +1,26 @@
-# Personal Windows computer
+# Personal computer
+
+## macOS
+
+Run Zeno on the Mac you want it to operate. From the repository root on the `local-agent` branch:
+
+```sh
+sh local/start-mac.sh
+```
+
+The first run installs dependencies and prepares `.env.local` if necessary. Set your OpenRouter key
+locally. Open the dashboard link printed in Terminal and choose **My Mac** from the computer selector.
+macOS requires **Screen & System Audio Recording** and **Accessibility** permission for the host app
+identified in the OS prompt. Enable those permissions in System Settings → Privacy & Security, then retry.
+If macOS requires reopening the host app, do so before retrying.
+
+Zeno can list and open installed applications, type text including Unicode, use macOS Command shortcuts,
+and operate the primary display. The desktop screenshot is normalized to mouse-coordinate resolution on
+Retina displays. Each visible interaction is evaluated against a fresh screenshot. Move the pointer to
+a screen corner to stop mouse or keyboard input, or use the dashboard Stop control.
+Switch back to **Isolated browser** to return to the browser preview.
+
+## Windows
 
 This branch adds a Windows launcher for the shared agent. Run it on the Windows computer you want
 Zeno to control. It operates the signed-in primary desktop with mouse and keyboard input; it does

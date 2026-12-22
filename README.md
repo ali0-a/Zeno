@@ -15,7 +15,7 @@ project, not Meta's Muse or Meta's infrastructure.
 - Separate conversations with persisted follow-ups, completed task history, and editable preference memory.
 - A chat-first dashboard with the computer panel appearing when the agent uses its computer tools.
 - An owned browser preview for development; a worker interface for a dedicated Linux desktop.
-- A native Windows controller, enabled only with an explicit launch flag.
+- A native Mac and Windows controller, enabled only with an explicit launch flag.
 
 This is an early, single-user prototype. Scheduling, multi-user accounts,
 automatic VM provisioning and production deployment are future milestones. Cloud hosting is not
@@ -73,6 +73,22 @@ The dedicated Linux and Windows desktops use mouse and keyboard input and the sh
 report-writing tools. The structured browser tools are available in Chromium preview mode.
 Set `ZENO_MAX_STEPS` (1–200) and `ZENO_MAX_SECONDS` (30–3600) in `.env.local` to adjust task limits.
 
+## Control your Mac
+
+Install native dependencies and start the local dashboard with desktop control enabled:
+
+```sh
+python -m pip install -e '.[browser,native]'
+python -m zeno --backend browser --allow-native
+```
+
+Choose **My Mac** in the computer selector. macOS must allow Accessibility (mouse/keyboard input)
+and Screen & System Audio Recording for the host app identified by its permission prompt. After approval,
+choose the Mac again. The agent can open installed applications, use Command shortcuts, and control the
+primary display. Use Stop in the dashboard or move the mouse to a screen corner to interrupt input.
+You can switch back to the isolated browser while no task is running. Native control and browser preview
+share the same chats and memory. The `local-agent` branch provides launchers for Mac and Windows.
+
 ## Control and data
 
 Start a new chat to keep distinct tasks separate, or reply in an existing chat to continue its context.
@@ -96,7 +112,8 @@ Screenshots and task context go through OpenRouter to the selected model provide
 in the agent process. The cloud desktop worker receives only its own control token. Runtime history
 is stored in `data/tasks.jsonl` with typed action text redacted; prompts and final answers can still
 contain private information. Runtime data, API keys and browser downloads are excluded from Git.
-Task files stay under `data/artifacts/`. Native typing currently supports ASCII and the primary display.
+Task files stay under `data/artifacts/`. Mac native typing supports Unicode, while Windows and Linux native
+typing currently support ASCII. Native input targets the primary display.
 
 ## Verify
 

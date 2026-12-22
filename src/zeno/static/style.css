@@ -259,6 +259,9 @@ input::placeholder, textarea::placeholder { color: var(--muted); }
 .memory-form input, .memory-form textarea { border: 1px solid var(--border); padding: 9px 11px; border-radius: 7px; background: var(--surface); color: var(--text); }
 .memory-form textarea { min-height: 80px; resize: vertical; }
 .memory-form .button { margin-top: 7px; align-self: flex-end; }
+.desktop-target { max-width: 160px; border: 1px solid var(--border); border-radius: 7px; background: var(--surface); color: var(--secondary-text); padding: 6px 10px; font-size: 12px; }
+#desktop-dialog > p { color: var(--secondary-text); font-size: 13px; line-height: 1.7; }
+#desktop-retry { float: right; margin-top: 8px; }
 @media (max-width: 1150px) {
   .topbar { padding: 13px 18px; }
   .topbar-title strong { max-width: 180px; }
@@ -286,5 +289,8 @@ input::placeholder, textarea::placeholder { color: var(--muted); }
   .chat-workspace .conversation { padding: 20px 15px 10px; }
   .composer-area { padding: 0 12px 14px; }
   .computer-drawer { width: 100%; }
+  .desktop-target { max-width: 105px; padding: 5px; font-size: 11px; }
+  .topbar:has(.desktop-target:not(.hidden)) { flex-wrap: wrap; }
+  .topbar:has(.desktop-target:not(.hidden)) .topbar-actions { flex-wrap: wrap; justify-content: flex-end; }
 }
 @media (prefers-reduced-motion: reduce) { .computer-drawer { animation: none; } }

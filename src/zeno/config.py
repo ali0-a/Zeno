@@ -15,6 +15,7 @@ class Settings:
     api_key: str = field(default="", repr=False)
     model: str = MODEL
     backend: str = "browser"
+    allow_native: bool = False
     data_dir: Path = Path("data")
     worker_url: str = "http://127.0.0.1:8001"
     worker_token: str = field(default="", repr=False)

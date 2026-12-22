@@ -19,8 +19,8 @@ class Settings:
     worker_url: str = "http://127.0.0.1:8001"
     worker_token: str = field(default="", repr=False)
     access_token: str = field(default_factory=lambda: secrets.token_urlsafe(32), repr=False)
-    max_steps: int = 24
-    max_seconds: float = 300
+    max_steps: int = 80
+    max_seconds: float = 900
 
     @classmethod
     def load(cls, env_file: Path | None = None) -> Settings:
@@ -42,4 +42,7 @@ class Settings:
             data_dir=Path(values.get("ZENO_DATA_DIR") or "data"),
             worker_url=values.get("ZENO_WORKER_URL") or "http://127.0.0.1:8001",
             worker_token=token,
+            access_token=values.get("ZENO_ACCESS_TOKEN") or secrets.token_urlsafe(32),
+            max_steps=max(1, min(200, int(values.get("ZENO_MAX_STEPS") or 80))),
+            max_seconds=max(30, min(3600, float(values.get("ZENO_MAX_SECONDS") or 900))),
         )

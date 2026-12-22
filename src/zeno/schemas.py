@@ -103,3 +103,54 @@ class TaskRequest(BaseModel):
         if not self.prompt:
             raise ValueError("Enter a task.")
         return self
+
+
+class BrowseAction(BaseModel):
+    model_config = ConfigDict(extra="forbid", strict=True)
+    action: Literal[
+        "navigate", "search", "open_tab", "switch_tab", "close_tab", "back", "read", "tabs", "download"
+    ]
+    url: str | None = Field(default=None, max_length=2048, description="Public HTTP or HTTPS URL")
+    query: str | None = Field(
+        default=None, max_length=500, description="Search query or text to locate on a page"
+    )
+    tab: int | None = Field(default=None, ge=1, description="Tab number from the tabs result")
+    offset: int = Field(default=0, ge=0, le=1000000, description="Character offset for reading longer pages")
+    link: int | None = Field(default=None, ge=1, description="Link number from the latest read result")
+
+    @model_validator(mode="after")
+    def required_arguments(self) -> BrowseAction:
+        if self.action == "navigate" and not self.url:
+            raise ValueError("Navigation needs a URL.")
+        if self.action == "search" and not (self.query or "").strip():
+            raise ValueError("Search needs a query.")
+        if self.action in {"switch_tab", "close_tab"} and self.tab is None:
+            raise ValueError("Select an existing tab number.")
+        if self.action == "download" and self.link is None:
+            raise ValueError("Download needs a visible link number from read.")
+        return self
+
+    @property
+    def mutates(self) -> bool:
+        return self.action not in {"read", "tabs"}
+
+
+class PlanUpdate(BaseModel):
+    model_config = ConfigDict(extra="forbid", strict=True)
+    next_steps: list[str] = Field(max_length=8)
+    completed: list[str] = Field(max_length=12)
+    notes: str = Field(default="", max_length=6000, description="Verified findings and source URLs")
+
+    @model_validator(mode="after")
+    def limit_text(self) -> PlanUpdate:
+        if any(len(item) > 300 for item in self.next_steps + self.completed):
+            raise ValueError("Plan items must be at most 300 characters.")
+        return self
+
+
+class SaveResult(BaseModel):
+    model_config = ConfigDict(extra="forbid", strict=True)
+    filename: str = Field(
+        min_length=1, max_length=100, pattern=r"^[A-Za-z0-9][A-Za-z0-9 ._-]*\.(md|txt|csv)$"
+    )
+    content: str = Field(min_length=1, max_length=60000)

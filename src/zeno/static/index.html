@@ -33,8 +33,10 @@
             <div class="welcome"><span class="welcome-symbol" aria-hidden="true">✳</span><h1>What should Zeno do?</h1></div>
             <button class="suggestion" id="practice">Try a practice task <span aria-hidden="true">↗</span></button>
             <div id="task-prompt" class="task-prompt hidden"></div>
+            <div id="plan" class="task-plan hidden" aria-label="Task plan"></div>
             <div id="timeline" class="timeline" aria-live="polite"></div>
             <div id="result" class="result hidden"></div>
+            <div id="artifacts" class="artifacts hidden" aria-label="Task downloads"></div>
           </div>
           <div id="approval" class="approval hidden">
             <strong>Approval needed</strong><p id="approval-question"></p>
@@ -58,7 +60,8 @@
             <div class="desktop-controls"><button id="pause" class="button secondary" disabled>Ⅱ Pause</button><button id="stop" class="button stop" disabled>■ Stop</button></div>
           </div>
           <div class="screen-wrap" id="screen-wrap"><img id="screen" alt="Live screenshot of Zeno’s assigned computer" draggable="false"><div id="screen-placeholder">Waiting for screen…</div></div>
-          <div class="screen-caption"><span id="view-label">Browser preview</span><span id="steps">0 / 24 steps</span></div>
+          <div class="screen-caption"><span id="view-label">Browser preview</span><span id="steps">0 steps</span></div>
+          <div id="browser-status" class="browser-status hidden"><span id="browser-tabs"></span><span id="browser-url"></span></div>
           <div class="manual-controls">
             <div class="manual-header"><strong>Manual control</strong><span>Pause to take over</span></div>
             <div class="manual-buttons"><button class="button secondary manual-key" data-keys="ENTER">Enter</button><button class="button secondary manual-key" data-keys="TAB">Tab</button><button class="button secondary manual-key" data-keys="ESC">Esc</button><button class="button secondary manual-key" data-keys="CTRL,L">Address bar</button></div>

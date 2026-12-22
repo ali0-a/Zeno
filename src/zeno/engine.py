@@ -5,15 +5,17 @@ import json
 import os
 import time
 import uuid
+from collections import deque
 from dataclasses import dataclass, field
 from datetime import datetime, timezone
+from pathlib import Path
 
 from pydantic import ValidationError
 
 from .config import Settings
-from .desktop import Desktop, DesktopError
+from .desktop import BrowserDesktop, Desktop, DesktopError
 from .provider import SYSTEM, ProviderError
-from .schemas import Action, Frame, TaskRequest
+from .schemas import Action, BrowseAction, Frame, PlanUpdate, SaveResult, TaskRequest
 
 ACTIVE = {"running", "paused", "awaiting_approval", "stopping"}
 
@@ -43,6 +45,8 @@ class Job:
     created: float = field(default_factory=time.time)
     deadline: float = 0
     revision: int = 0
+    plan: dict | None = None
+    artifacts: list[dict] = field(default_factory=list)
 
     def public(self) -> dict:
         return {
@@ -57,6 +61,8 @@ class Job:
                 "pending",
                 "events",
                 "created",
+                "plan",
+                "artifacts",
             )
         }
 
@@ -71,6 +77,35 @@ class Engine:
         self.control_lock = asyncio.Lock()
         self.settings.data_dir.mkdir(parents=True, exist_ok=True, mode=0o700)
         self.journal = self.settings.data_dir / "tasks.jsonl"
+        self.restore_history()
+
+    def restore_history(self) -> None:
+        if not self.journal.is_file():
+            return
+        allowed = {"completed", "failed", "stopped", "limit_reached"}
+        with self.journal.open(encoding="utf-8") as file:
+            for line in deque(file, maxlen=100):
+                try:
+                    record = json.loads(line)
+                    if record["status"] not in allowed or uuid.UUID(hex=record["id"]).hex != record["id"]:
+                        continue
+                    job = Job(
+                        prompt=record["prompt"],
+                        mode=record["mode"],
+                        id=record["id"],
+                        status=record["status"],
+                        steps=record["steps"],
+                        summary=record["summary"],
+                        events=record.get("events", []),
+                        created=record["created"],
+                        plan=record.get("plan"),
+                        artifacts=record.get("artifacts", []),
+                    )
+                    self.jobs[job.id] = job
+                except (ValueError, KeyError, TypeError):
+                    continue
+        if self.jobs:
+            self.current = next(reversed(self.jobs.values()))
 
     def event(self, job: Job, kind: str, message: str, action: dict | None = None) -> None:
         job.events.append(
@@ -109,14 +144,14 @@ class Engine:
         if time.monotonic() >= job.deadline:
             raise LimitReached
 
-    async def ask(self, job: Job, prompt: str, action: Action | None = None) -> str:
+    async def ask(self, job: Job, prompt: str, action: Action | BrowseAction | None = None) -> str:
         await self.checkpoint(job)
         job.answer = ""
         job.decision.clear()
         # Show the actual proposed text to the authenticated reviewer, but never persist it in events.
         job.pending = {"question": prompt, "action": action.model_dump(exclude_none=True) if action else None}
         job.status = "awaiting_approval"
-        self.event(job, "approval", prompt, action.public() if action else None)
+        self.event(job, "approval", prompt, action.public() if isinstance(action, Action) else None)
         try:
             await asyncio.wait_for(job.decision.wait(), timeout=max(0.01, job.deadline - time.monotonic()))
         except TimeoutError:
@@ -154,14 +189,35 @@ class Engine:
                 {
                     "type": "text",
                     "text": f"Current screenshot: {frame.width} by {frame.height} pixels. "
-                    "Inspect the result before the next action. In browser preview: CTRL+L, type URL, ENTER.",
+                    "Inspect the result before the next action.",
                 },
                 {"type": "image_url", "image_url": {"url": frame.url}},
             ],
         }
 
+    def artifact_dir(self, job: Job) -> Path:
+        return self.settings.data_dir / "artifacts" / job.id
+
+    def add_artifact(self, job: Job, filename: str) -> None:
+        path = self.artifact_dir(job) / filename
+        job.artifacts.append({"name": filename, "size": path.stat().st_size})
+        self.event(job, "artifact", f"Saved {filename}.")
+
+    def save_result(self, job: Job, data: SaveResult) -> str:
+        directory = self.artifact_dir(job)
+        directory.mkdir(parents=True, exist_ok=True, mode=0o700)
+        filename = data.filename
+        if (directory / filename).exists():
+            filename = f"{uuid.uuid4().hex[:8]}-{filename}"
+        descriptor = os.open(directory / filename, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600)
+        with os.fdopen(descriptor, "w", encoding="utf-8") as output:
+            output.write(data.content)
+        self.add_artifact(job, filename)
+        return f"Saved {filename}. The user can download it from the dashboard."
+
     async def run(self, job: Job) -> None:
         messages = [{"role": "system", "content": SYSTEM}, {"role": "user", "content": job.prompt}]
+        page_reads = []
         try:
             for step in range(self.settings.max_steps):
                 await self.checkpoint(job)
@@ -197,6 +253,7 @@ class Engine:
                 call = calls[0]
                 name = call["function"]["name"]
                 arguments = json.loads(call["function"]["arguments"])
+                page_result = None
                 if name == "ask_user":
                     if set(arguments) != {"question"} or not isinstance(arguments["question"], str):
                         raise ValueError("Invalid approval request.")
@@ -227,9 +284,58 @@ class Engine:
                                 self.event(job, "action", f"Executing {action.action}.", action.public())
                                 await self.desktop.execute(action)
                                 result = "Action acknowledged. Inspect the fresh screenshot."
+                elif name == "browser":
+                    if not isinstance(self.desktop, BrowserDesktop):
+                        result = "Browser tools are unavailable on this desktop. Use computer input."
+                    else:
+                        action = BrowseAction.model_validate(arguments)
+                        approved = True
+                        if action.mutates and job.mode == "review":
+                            answer = await self.ask(job, f"Allow browser {action.action}?", action)
+                            approved = answer.strip().lower() in {"approve", "yes"}
+                        await self.checkpoint(job)
+                        async with self.control_lock:
+                            if job.stop.is_set():
+                                raise Halt
+                            if time.monotonic() >= job.deadline:
+                                raise LimitReached
+                            if not approved:
+                                result = "User declined the operation."
+                            elif not job.resume.is_set() or revision != job.revision:
+                                result = "Screen changed. Operation discarded; inspect and replan."
+                            else:
+                                self.event(job, "action", f"Browser: {action.action}.")
+                                outcome = await self.desktop.browse(action, self.artifact_dir(job))
+                                if outcome.get("artifact"):
+                                    self.add_artifact(job, outcome["artifact"])
+                                if "page_text" in outcome:
+                                    page_result = outcome
+                                if outcome.get("error"):
+                                    self.event(
+                                        job, "observing", "Browser operation needs a different approach."
+                                    )
+                                result = json.dumps(outcome, ensure_ascii=False)
+                elif name == "update_plan":
+                    job.plan = PlanUpdate.model_validate(arguments).model_dump()
+                    self.event(job, "plan", "Updated task plan.")
+                    result = "Plan saved. Continue working on the remaining steps."
+                elif name == "save_result":
+                    result = self.save_result(job, SaveResult.model_validate(arguments))
                 else:
                     raise ValueError("Unsupported tool requested.")
-                messages.append({"role": "tool", "tool_call_id": call["id"], "content": result})
+                tool_message = {"role": "tool", "tool_call_id": call["id"], "content": result}
+                messages.append(tool_message)
+                if page_result is not None:
+                    page_reads.append((tool_message, page_result))
+                    if len(page_reads) > 6:
+                        old_message, data = page_reads.pop(0)
+                        old_message["content"] = json.dumps(
+                            {
+                                "url": data.get("url"),
+                                "excerpt": data["page_text"][:1200],
+                                "note": "Earlier page read. Revisit if needed.",
+                            }
+                        )
                 # Haiku can batch calls even without a parallel-tool parameter. Admit only the first.
                 # Acknowledge every remaining ID as not executed so the next turn can safely replan.
                 for deferred in calls[1:]:

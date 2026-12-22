@@ -81,11 +81,12 @@ python -m pip install -e '.[browser,native]'
 python -m zeno --backend browser --allow-native
 ```
 
-Choose **My Mac** in the computer selector. macOS must allow Accessibility (mouse/keyboard input)
-and Screen & System Audio Recording for the host app identified by its permission prompt. After approval,
-choose the Mac again. The agent can open installed applications, use Command shortcuts, and control the
-primary display. Use Stop in the dashboard or move the mouse to a screen corner to interrupt input.
-You can switch back to the isolated browser while no task is running. Native control and browser preview
+Ask Zeno to open or use an installed application, work with your Mac's local files, or interact with your
+personal desktop, and it automatically selects the Mac. General web tasks use the isolated browser.
+macOS must allow Accessibility (mouse/keyboard input) and Screen & System Audio Recording for the host app
+identified by its permission prompt. After enabling these permissions, select **Retry connection** in the task.
+The agent can open installed applications, use Command shortcuts, and control the primary display. Use Stop
+in the dashboard or move the mouse to a screen corner to interrupt input. Native control and browser preview
 share the same chats and memory. The `local-agent` branch provides launchers for Mac and Windows.
 
 ## Control and data
@@ -97,6 +98,11 @@ Open **Memory** to add, change, remove, or disable preferences and cross-chat re
 locally in `data/memory.json` along with the conversations in `data/tasks.jsonl`. This is contextual
 memory passed to the model when relevant, not model training. Turning memory off keeps chat history
 and same-chat follow-ups available while disabling automatic preference use and cross-chat recall.
+
+Delete a conversation from the chat sidebar to move it into **Recently deleted**, where it can be restored
+within 14 days. Zeno permanently removes expired chat records and their task files during startup and periodic
+cleanup while the server is running. Deleted chats are excluded from recall and chat history immediately.
+Separately saved preferences can be managed in Memory.
 
 In **review mode**, Zeno waits for approval before every input. In **autonomous mode**, it relies
 on the model to ask before consequential actions. Those model instructions are not a dependable

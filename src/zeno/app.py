@@ -42,9 +42,40 @@ def create_app(settings: Settings | None = None, desktop=None, provider=None) ->
     settings = settings or Settings.load()
     desktop_cache = {}
 
+    async def activate_backend(backend: str):
+        nonlocal desktop
+        if not settings.allow_native or settings.backend == "remote":
+            raise DesktopError("Personal computer control is not enabled on this server.")
+        if settings.backend == backend:
+            return desktop
+        candidate = desktop_cache.get(backend)
+        if candidate is None:
+            candidate = BrowserDesktop(settings.data_dir) if backend == "browser" else NativeDesktop()
+        try:
+            if backend == "native" and sys.platform == "darwin":
+                permissions = await asyncio.to_thread(NativeDesktop.mac_permissions, True)
+                if not all(permissions.values()):
+                    raise DesktopError(
+                        "Enable Accessibility and Screen & System Audio Recording for Zeno's host app "
+                        "in macOS System Settings → Privacy & Security."
+                    )
+            if backend not in desktop_cache:
+                await candidate.start()
+                desktop_cache[backend] = candidate
+            else:
+                await candidate.screenshot()
+        except Exception:
+            if backend not in desktop_cache:
+                await candidate.close()
+            raise
+        desktop = candidate
+        settings.backend = backend
+        return candidate
+
     @asynccontextmanager
     async def lifespan(app):
         nonlocal desktop, provider
+        cleanup = None
         provider = provider or OpenRouter(settings)
         if desktop is None:
             if settings.backend == "browser":
@@ -58,9 +89,23 @@ def create_app(settings: Settings | None = None, desktop=None, provider=None) ->
         try:
             await desktop.start()
             desktop_cache[settings.backend] = desktop
-            app.state.engine = Engine(settings, desktop, provider)
+            app.state.engine = Engine(settings, desktop, provider, desktop_selector=activate_backend)
+
+            async def clean_trash():
+                while True:
+                    await asyncio.sleep(60)
+                    try:
+                        app.state.engine.purge_deleted()
+                    except OSError:
+                        # Retain the deletion record and retry on the next pass.
+                        continue
+
+            cleanup = asyncio.create_task(clean_trash())
             yield
         finally:
+            if cleanup:
+                cleanup.cancel()
+                await asyncio.gather(cleanup, return_exceptions=True)
             if hasattr(app.state, "engine"):
                 await app.state.engine.close()
                 for other in desktop_cache.values():
@@ -111,6 +156,10 @@ def create_app(settings: Settings | None = None, desktop=None, provider=None) ->
     @app.get("/api/state")
     async def state():
         engine = app.state.engine
+        try:
+            engine.purge_deleted()
+        except OSError:
+            pass
         browser = await desktop.info() if isinstance(desktop, BrowserDesktop) else None
         return {
             "name": "Zeno",
@@ -125,9 +174,10 @@ def create_app(settings: Settings | None = None, desktop=None, provider=None) ->
             "current": engine.current.public() if engine.current else None,
             "browser": browser,
             "chats": engine.chats(),
+            "deleted_chats": engine.deleted_chats(),
             "memory_enabled": engine.memory.enabled,
             "tasks": [
-                {"id": j.id, "prompt": j.prompt, "status": j.status} for j in reversed(engine.jobs.values())
+                {"id": j.id, "prompt": j.prompt, "status": j.status} for j in reversed(engine.visible_jobs())
             ],
         }
 
@@ -148,36 +198,12 @@ def create_app(settings: Settings | None = None, desktop=None, provider=None) ->
         async with engine.start_lock, engine.control_lock:
             if engine.runner and not engine.runner.done():
                 raise HTTPException(409, "Stop the active task before switching computers.")
-            if settings.backend == body.backend:
-                return {"backend": settings.backend, "computer": desktop.name}
-            candidate = desktop_cache.get(body.backend)
-            if candidate is None:
-                candidate = (
-                    BrowserDesktop(settings.data_dir) if body.backend == "browser" else NativeDesktop()
-                )
             try:
-                if body.backend == "native" and sys.platform == "darwin":
-                    permissions = await asyncio.to_thread(NativeDesktop.mac_permissions, True)
-                    if not all(permissions.values()):
-                        raise DesktopError(
-                            "Grant Zeno's host app Keyboard/Accessibility and Screen Recording access "
-                            "in System Settings → Privacy & Security, then try My Mac again."
-                        )
-                if body.backend not in desktop_cache:
-                    await candidate.start()
-                    desktop_cache[body.backend] = candidate
-                else:
-                    await candidate.screenshot()
+                engine.desktop = await activate_backend(body.backend)
             except DesktopError as error:
-                if body.backend not in desktop_cache:
-                    await candidate.close()
                 raise HTTPException(409, str(error)) from None
             except Exception:
-                if body.backend not in desktop_cache:
-                    await candidate.close()
                 raise HTTPException(503, "Could not connect to the selected desktop.") from None
-            desktop = engine.desktop = candidate
-            settings.backend = body.backend
             return {"backend": settings.backend, "computer": desktop.name}
 
     @app.post("/api/tasks", status_code=201)
@@ -193,7 +219,7 @@ def create_app(settings: Settings | None = None, desktop=None, provider=None) ->
     async def control(task_id: str, body: Control):
         engine = app.state.engine
         job = engine.jobs.get(task_id)
-        if not job:
+        if not job or job.chat_id in engine.trash.entries:
             raise HTTPException(404, "Task not found.")
         try:
             if body.command == "pause":
@@ -224,18 +250,25 @@ def create_app(settings: Settings | None = None, desktop=None, provider=None) ->
     @app.post("/api/reset-fixture")
     async def reset_fixture():
         engine = app.state.engine
-        if engine.current and engine.current.status in ACTIVE:
-            raise HTTPException(409, "Stop the active task first.")
-        if not isinstance(desktop, BrowserDesktop):
-            raise HTTPException(409, "Practice task is available in browser preview only.")
-        await desktop.reset()
+        async with engine.start_lock, engine.control_lock:
+            if engine.current and engine.current.status in ACTIVE:
+                raise HTTPException(409, "Stop the active task first.")
+            if engine.auto_route and settings.backend != "browser":
+                engine.desktop = await activate_backend("browser")
+            if not isinstance(desktop, BrowserDesktop):
+                raise HTTPException(409, "Practice task is available in browser preview only.")
+            await desktop.reset()
         return {"ok": True}
 
     @app.get("/api/tasks/{task_id}/files/{filename}")
     async def task_file(task_id: str, filename: str):
         engine = app.state.engine
         job = engine.jobs.get(task_id)
-        if not job or not any(item["name"] == filename for item in job.artifacts):
+        if (
+            not job
+            or job.chat_id in engine.trash.entries
+            or not any(item["name"] == filename for item in job.artifacts)
+        ):
             raise HTTPException(404, "File not found.")
         path = engine.artifact_dir(job) / filename
         if not path.is_file() or path.is_symlink():
@@ -244,8 +277,9 @@ def create_app(settings: Settings | None = None, desktop=None, provider=None) ->
 
     @app.get("/api/tasks/{task_id}")
     async def task_detail(task_id: str):
-        job = app.state.engine.jobs.get(task_id)
-        if not job:
+        engine = app.state.engine
+        job = engine.jobs.get(task_id)
+        if not job or job.chat_id in engine.trash.entries:
             raise HTTPException(404, "Task not found.")
         return job.public()
 
@@ -255,6 +289,26 @@ def create_app(settings: Settings | None = None, desktop=None, provider=None) ->
         if not jobs:
             raise HTTPException(404, "Conversation not found.")
         return {"id": chat_id, "title": jobs[0].prompt[:100], "turns": [job.public() for job in jobs]}
+
+    @app.delete("/api/chats/{chat_id}")
+    async def delete_chat(chat_id: str):
+        engine = app.state.engine
+        async with engine.start_lock:
+            try:
+                engine.delete_chat(chat_id)
+            except KeyError:
+                raise HTTPException(404, "Conversation not found.") from None
+            except ValueError as error:
+                raise HTTPException(409, str(error)) from None
+        return {"deleted": True}
+
+    @app.post("/api/chats/{chat_id}/restore")
+    async def restore_chat(chat_id: str):
+        try:
+            app.state.engine.restore_chat(chat_id)
+        except KeyError:
+            raise HTTPException(404, "Deleted conversation not found.") from None
+        return {"restored": True}
 
     @app.get("/api/memory")
     async def memory():

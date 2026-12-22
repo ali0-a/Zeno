@@ -14,6 +14,7 @@
       <button id="new-task" class="new-task"><span aria-hidden="true">＋</span> New chat</button>
       <div class="nav-label">Chats</div>
       <div id="history" class="history"><p>No chats yet</p></div>
+      <button id="trash-open" class="memory-nav trash-nav"><span aria-hidden="true">⌫</span> Recently deleted <span id="trash-count" class="memory-indicator">0</span></button>
       <button id="memory-open" class="memory-nav"><span aria-hidden="true">◇</span> Memory <span id="memory-indicator" class="memory-indicator">On</span></button>
     </aside>
     <main class="main">
@@ -21,7 +22,6 @@
         <div class="topbar-title"><button id="mobile-menu" class="button secondary mobile-menu" aria-label="Show chats">☰</button><strong id="chat-title">New chat</strong></div>
         <div class="topbar-actions">
           <button id="active-task" class="button secondary hidden">Task running ↗</button>
-          <select id="desktop-target" class="desktop-target hidden" aria-label="Computer to control"><option value="browser">Isolated browser</option><option value="native" id="native-target">My computer</option></select>
           <div class="model-pill"><span class="live-dot"></span><span id="model-label">Claude Haiku 5.5</span></div>
           <button id="computer-toggle" class="button secondary" aria-expanded="false" aria-controls="computer-panel">◫ Computer</button>
           <div class="theme-switch" role="group" aria-label="Color theme">
@@ -35,10 +35,14 @@
           <div class="conversation" id="conversation">
             <div class="welcome" id="welcome"><span class="welcome-symbol" aria-hidden="true">✳</span><h1>What should Zeno do?</h1><button class="suggestion" id="practice">Try a practice task <span aria-hidden="true">↗</span></button></div>
             <div id="messages" class="messages" aria-live="polite"></div>
+            <section id="trash-view" class="trash-view hidden" aria-label="Recently deleted chats">
+              <h1>Recently deleted</h1><p>Chats are permanently deleted after 14 days.</p>
+              <div id="trash-list" class="trash-list"></div>
+            </section>
           </div>
           <div class="composer-area">
             <div id="approval" class="approval hidden">
-              <strong>Approval needed</strong><p id="approval-question"></p>
+              <strong id="approval-heading">Approval needed</strong><p id="approval-question"></p>
               <pre id="approval-action"></pre><label class="sr-only" for="reply">Reply to Zeno</label>
               <input id="reply" placeholder="Optional reply…">
               <div class="approval-buttons"><button id="deny" class="button secondary">Decline</button><button id="approve" class="button primary">Approve / send</button></div>
@@ -83,11 +87,6 @@
       <label for="memory-value">What to remember</label><textarea id="memory-value" placeholder="e.g. Keep summaries concise" maxlength="500" required></textarea>
       <button class="button primary" type="submit">Save preference</button>
     </form>
-  </dialog>
-  <dialog id="desktop-dialog" class="memory-dialog">
-    <div class="memory-heading"><div><h2>Connect your Mac</h2><p id="desktop-error"></p></div><button id="desktop-close" class="button secondary icon-button" aria-label="Close desktop setup">×</button></div>
-    <p>In System Settings → Privacy &amp; Security, enable Accessibility and Screen &amp; System Audio Recording for the host app that macOS identifies in its permission prompt. If macOS asks you to quit and reopen it, do that before retrying.</p>
-    <button id="desktop-retry" class="button primary">Retry connection</button>
   </dialog>
   <div id="toast" class="toast hidden" role="alert"></div>
   <div id="connect" class="connect-overlay hidden">

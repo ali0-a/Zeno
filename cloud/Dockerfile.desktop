@@ -1,0 +1,13 @@
+FROM debian:trixie-slim
+ENV DEBIAN_FRONTEND=noninteractive
+RUN apt-get update && apt-get install -y --no-install-recommends \
+    ca-certificates python3 python3-venv python3-tk xvfb openbox firefox-esr mousepad \
+    x11-utils xauth scrot x11vnc novnc websockify fonts-liberation \
+    && rm -rf /var/lib/apt/lists/*
+RUN python3 -m venv /opt/venv && useradd --create-home --uid 1000 zeno
+ENV PATH="/opt/venv/bin:$PATH" DISPLAY=:99 HOME=/home/zeno
+WORKDIR /app
+COPY . /app
+RUN pip install --no-cache-dir '.[native]'
+USER zeno
+ENTRYPOINT ["/bin/sh", "/app/cloud/desktop-entrypoint.sh"]

@@ -1,0 +1,7 @@
+FROM python:3.13-slim
+WORKDIR /app
+COPY . /app
+RUN pip install --no-cache-dir . && useradd --create-home --uid 1000 zeno \
+    && mkdir /app/data && chown zeno:zeno /app/data
+USER zeno
+CMD ["python", "-m", "zeno", "--backend", "remote", "--container"]

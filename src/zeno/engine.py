@@ -3,6 +3,8 @@ from __future__ import annotations
 import asyncio
 import json
 import os
+import shutil
+import tempfile
 import time
 import uuid
 from dataclasses import dataclass, field
@@ -15,17 +17,20 @@ from .config import Settings
 from .desktop import BrowserDesktop, Desktop, DesktopError, NativeDesktop
 from .memory import Memory, relevant_tasks
 from .provider import SYSTEM, ProviderError
+from .routing import explicit_personal_intent, explicit_web_intent
 from .schemas import (
     Action,
     BrowseAction,
     Frame,
     MacAppAction,
+    PersonalComputerRequest,
     PlanUpdate,
     RecallRequest,
     RememberPreference,
     SaveResult,
     TaskRequest,
 )
+from .trash import RETENTION_SECONDS, ChatTrash
 
 ACTIVE = {"running", "paused", "awaiting_approval", "stopping"}
 
@@ -60,6 +65,7 @@ class Job:
     chat_id: str = ""
     replies: list[dict] = field(default_factory=list)
     used_computer: bool = False
+    environment: str = "chat"
 
     def __post_init__(self) -> None:
         if not self.chat_id:
@@ -83,13 +89,16 @@ class Job:
                 "chat_id",
                 "replies",
                 "used_computer",
+                "environment",
             )
         }
 
 
 class Engine:
-    def __init__(self, settings: Settings, desktop: Desktop, provider):
+    def __init__(self, settings: Settings, desktop: Desktop, provider, desktop_selector=None):
         self.settings, self.desktop, self.provider = settings, desktop, provider
+        self.desktop_selector = desktop_selector
+        self.auto_route = bool(settings.allow_native and settings.backend == "browser" and desktop_selector)
         self.jobs: dict[str, Job] = {}
         self.current: Job | None = None
         self.runner: asyncio.Task | None = None
@@ -98,7 +107,9 @@ class Engine:
         self.settings.data_dir.mkdir(parents=True, exist_ok=True, mode=0o700)
         self.journal = self.settings.data_dir / "tasks.jsonl"
         self.memory = Memory(self.settings.data_dir)
+        self.trash = ChatTrash(self.settings.data_dir)
         self.restore_history()
+        self.purge_deleted()
 
     def restore_history(self) -> None:
         if not self.journal.is_file():
@@ -135,12 +146,13 @@ class Engine:
                         used_computer=record.get(
                             "used_computer", any(e.get("kind") == "action" for e in record.get("events", []))
                         ),
+                        environment=record.get("environment", "chat"),
                     )
                     self.jobs[job.id] = job
                 except (ValueError, KeyError, TypeError):
                     continue
-        if self.jobs:
-            self.current = max(self.jobs.values(), key=lambda job: job.created)
+        if self.visible_jobs():
+            self.current = max(self.visible_jobs(), key=lambda job: job.created)
 
     def persist(self, job: Job) -> None:
         record = job.public()
@@ -149,14 +161,19 @@ class Engine:
         with os.fdopen(fd, "a", encoding="utf-8") as file:
             file.write(json.dumps(record, ensure_ascii=False) + "\n")
 
-    def chat_jobs(self, chat_id: str) -> list[Job]:
+    def visible_jobs(self) -> list[Job]:
+        return [job for job in self.jobs.values() if job.chat_id not in self.trash.entries]
+
+    def chat_jobs(self, chat_id: str, include_deleted: bool = False) -> list[Job]:
+        if chat_id in self.trash.entries and not include_deleted:
+            return []
         return sorted(
             (job for job in self.jobs.values() if job.chat_id == chat_id), key=lambda job: job.created
         )
 
     def chats(self) -> list[dict]:
         groups: dict[str, list[Job]] = {}
-        for job in sorted(self.jobs.values(), key=lambda item: item.created):
+        for job in sorted(self.visible_jobs(), key=lambda item: item.created):
             groups.setdefault(job.chat_id, []).append(job)
         return sorted(
             [
@@ -173,6 +190,81 @@ class Engine:
             key=lambda chat: chat["updated"],
             reverse=True,
         )
+
+    def deleted_chats(self) -> list[dict]:
+        result = []
+        for chat_id, deleted_at in sorted(self.trash.entries.items(), key=lambda item: item[1], reverse=True):
+            jobs = self.chat_jobs(chat_id, include_deleted=True)
+            if jobs:
+                result.append(
+                    {
+                        "id": chat_id,
+                        "title": jobs[0].prompt[:100],
+                        "turns": len(jobs),
+                        "deleted_at": deleted_at,
+                        "expires_at": deleted_at + RETENTION_SECONDS,
+                    }
+                )
+        return result
+
+    def delete_chat(self, chat_id: str) -> None:
+        jobs = self.chat_jobs(chat_id)
+        if not jobs:
+            raise KeyError(chat_id)
+        if any(job.status in ACTIVE for job in jobs) or (
+            self.current and self.current.chat_id == chat_id and self.runner and not self.runner.done()
+        ):
+            raise ValueError("Stop the active task before deleting its chat.")
+        self.trash.mark(chat_id)
+        if self.current and self.current.chat_id == chat_id:
+            self.current = None
+
+    def restore_chat(self, chat_id: str) -> None:
+        self.purge_deleted()
+        self.trash.restore(chat_id)
+
+    def purge_deleted(self, now: float | None = None) -> None:
+        expired = self.trash.expired(now)
+        if not expired:
+            return
+        ids = {job.id for job in self.jobs.values() if job.chat_id in expired}
+        if ids and (self.settings.data_dir / "artifacts").is_symlink():
+            raise OSError("Refusing to purge a linked artifact directory.")
+        for job_id in ids:
+            directory = self.settings.data_dir / "artifacts" / job_id
+            if directory.is_symlink():
+                directory.unlink()
+            elif directory.is_dir():
+                shutil.rmtree(directory)
+        if self.journal.is_file():
+            fd, temporary = tempfile.mkstemp(prefix=".tasks-", dir=self.journal.parent)
+            try:
+                with (
+                    os.fdopen(fd, "w", encoding="utf-8") as output,
+                    self.journal.open(encoding="utf-8") as source,
+                ):
+                    for line in source:
+                        try:
+                            record = json.loads(line)
+                            chat_id = record.get("chat_id") or record.get("id")
+                            if chat_id in expired:
+                                continue
+                        except (ValueError, TypeError, AttributeError):
+                            pass
+                        output.write(line)
+                    output.flush()
+                    os.fsync(output.fileno())
+                os.replace(temporary, self.journal)
+            finally:
+                if os.path.exists(temporary):
+                    os.unlink(temporary)
+        for job_id in ids:
+            self.jobs.pop(job_id, None)
+        if self.current and self.current.chat_id in expired:
+            self.current = None
+        for chat_id in expired:
+            del self.trash.entries[chat_id]
+        self.trash.save()
 
     @staticmethod
     def user_texts(job: Job) -> list[str]:
@@ -192,7 +284,7 @@ class Engine:
         context = {"same_chat": turns}
         if self.memory.enabled:
             context["preferences"] = self.memory.public()["preferences"]
-            context["related_past_tasks"] = relevant_tasks(self.jobs.values(), job.prompt, job.chat_id)
+            context["related_past_tasks"] = relevant_tasks(self.visible_jobs(), job.prompt, job.chat_id)
         return context
 
     def event(self, job: Job, kind: str, message: str, action: dict | None = None) -> None:
@@ -204,6 +296,9 @@ class Engine:
         async with self.start_lock:
             if self.runner and not self.runner.done():
                 raise ValueError("A task is already active. Stop it before starting another.")
+            if self.auto_route and self.settings.backend != "browser":
+                async with self.control_lock:
+                    self.desktop = await self.desktop_selector("browser")
             if self.desktop.unavailable:
                 raise ValueError("Restart the desktop after the uncertain action result.")
             if request.chat_id and not self.chat_jobs(request.chat_id):
@@ -232,12 +327,18 @@ class Engine:
         if time.monotonic() >= job.deadline:
             raise LimitReached
 
-    async def ask(self, job: Job, prompt: str, action: Action | BrowseAction | None = None) -> str:
+    async def ask(
+        self, job: Job, prompt: str, action: Action | BrowseAction | None = None, kind: str = "approval"
+    ) -> str:
         await self.checkpoint(job)
         job.answer = ""
         job.decision.clear()
         # Show the actual proposed text to the authenticated reviewer, but never persist it in events.
-        job.pending = {"question": prompt, "action": action.model_dump(exclude_none=True) if action else None}
+        job.pending = {
+            "question": prompt,
+            "action": action.model_dump(exclude_none=True) if action else None,
+            "kind": kind,
+        }
         job.status = "awaiting_approval"
         self.event(job, "approval", prompt, action.public() if isinstance(action, Action) else None)
         try:
@@ -247,10 +348,50 @@ class Engine:
         job.pending = None
         await self.checkpoint(job)
         job.status = "running"
-        if action is None and job.answer:
+        if action is None and job.answer and kind != "permission":
             job.replies.append({"question": prompt, "answer": job.answer})
             self.persist(job)
         return job.answer
+
+    async def use_personal_computer(self, job: Job, request: PersonalComputerRequest) -> str:
+        if not self.auto_route or self.desktop_selector is None:
+            return "Automatic personal computer control is unavailable on this server."
+        if job.used_computer or job.revision:
+            return (
+                "Cannot switch to a personal computer after an observation. Start a separate task if needed."
+            )
+        quote = " ".join(request.evidence.casefold().split())
+        if not any(quote in " ".join(text.casefold().split()) for text in self.user_texts(job)):
+            return "Personal computer selection requires evidence from the current user's own words."
+        if explicit_web_intent(job.prompt):
+            return "This is a general web task. Use the isolated browser."
+        self.event(job, "routing", "Connecting to your personal computer.")
+        while True:
+            await self.checkpoint(job)
+            async with self.control_lock:
+                if job.stop.is_set():
+                    raise Halt
+                try:
+                    self.desktop = await self.desktop_selector("native")
+                    job.environment = "personal"
+                    job.used_computer = True
+                    self.persist(job)
+                    self.event(job, "routing", "Connected to your personal computer.")
+                    return (
+                        "Connected to "
+                        + self.desktop.name
+                        + ". Inspect the next screenshot before using input."
+                    )
+                except DesktopError as error:
+                    details = str(error)
+                except Exception:
+                    details = "Could not connect to your personal computer."
+            answer = await self.ask(
+                job, details + " Grant the required access, then retry the connection.", kind="permission"
+            )
+            if answer.strip().casefold() not in {"approve", "yes", "retry", "done"}:
+                job.summary = "Personal computer connection cancelled. No desktop input was sent."
+                raise Halt
 
     async def infer(self, job: Job, messages: list[dict]) -> dict:
         call = asyncio.create_task(self.provider.complete(messages))
@@ -320,6 +461,15 @@ class Engine:
         ]
         page_reads = []
         try:
+            if self.auto_route and explicit_personal_intent(job.prompt):
+                outcome = await self.use_personal_computer(
+                    job,
+                    PersonalComputerRequest(
+                        reason="The user's task explicitly requires their personal computer.",
+                        evidence=job.prompt[:1000],
+                    ),
+                )
+                messages.append({"role": "user", "content": "Desktop routing result: " + outcome})
             for step in range(self.settings.max_steps):
                 await self.checkpoint(job)
                 job.steps = step + 1
@@ -340,6 +490,7 @@ class Engine:
                         }
                     )
                     messages.append(self.observation(await self.desktop.screenshot()))
+                    job.used_computer = True
                     continue
                 calls = message.get("tool_calls") or []
                 content = message.get("content")
@@ -370,6 +521,9 @@ class Engine:
                         isinstance(self.desktop, NativeDesktop) and action.mutates and not job.used_computer
                     )
                     job.used_computer = True
+                    job.environment = (
+                        "personal" if self.settings.backend == "native" else self.settings.backend
+                    )
                     frame = await self.desktop.screenshot()
                     action.check_bounds(frame.width, frame.height)
                     approved = True
@@ -411,6 +565,7 @@ class Engine:
                     else:
                         action = BrowseAction.model_validate(arguments)
                         job.used_computer = True
+                        job.environment = "browser"
                         approved = True
                         if action.mutates and job.mode == "review":
                             answer = await self.ask(job, f"Allow browser {action.action}?", action)
@@ -451,6 +606,10 @@ class Engine:
                         result = "Preference saved for future conversations."
                     except ValueError as error:
                         result = str(error)
+                elif name == "use_personal_computer":
+                    result = await self.use_personal_computer(
+                        job, PersonalComputerRequest.model_validate(arguments)
+                    )
                 elif name == "mac_app":
                     if not isinstance(self.desktop, NativeDesktop) or self.settings.backend != "native":
                         result = "The personal Mac desktop is not selected. Use the assigned environment."
@@ -473,6 +632,7 @@ class Engine:
                                 result = "Computer changed. Inspect its present state and replan."
                             else:
                                 job.used_computer = True
+                                job.environment = "personal"
                                 self.event(
                                     job,
                                     "action",
@@ -489,7 +649,7 @@ class Engine:
                     lookup = RecallRequest.model_validate(arguments)
                     result = (
                         json.dumps(
-                            relevant_tasks(self.jobs.values(), lookup.query, limit=8), ensure_ascii=False
+                            relevant_tasks(self.visible_jobs(), lookup.query, limit=8), ensure_ascii=False
                         )
                         if self.memory.enabled
                         else "Cross-chat memory is disabled."

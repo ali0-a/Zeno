@@ -30,7 +30,7 @@ if (hash.has("token")) {
 }
 let state = null, selectedChat = null, turns = [], initialized = false;
 let stateBusy = false, screenBusy = false, screenUrl = null, drawerOpen = false;
-let desktopSwitching = false;
+let view = "chat", renderedTrash = "";
 let selectionVersion = 0, pendingKey = "", renderedThread = "", renderedHistory = "", renderedActivity = "";
 const computerSeen = new Set();
 const submittedJobs = new Set();
@@ -91,6 +91,7 @@ function mergeCurrent() {
 }
 async function selectChat(chatId) {
   const version = ++selectionVersion;
+  view = "chat";
   selectedChat = chatId;
   turns = [];
   renderedThread = "";
@@ -114,13 +115,15 @@ async function selectChat(chatId) {
   } catch (error) { toast(error.message); }
 }
 function renderHistory() {
-  const key = JSON.stringify([state.chats, selectedChat]);
+  const key = JSON.stringify([state.chats, selectedChat, view]);
   if (key === renderedHistory) return;
   renderedHistory = key;
   $("history").replaceChildren();
   if (!state.chats?.length) $("history").append(node("p", "No chats yet"));
   for (const chat of state.chats || []) {
-    const button = node("button");
+    const row = node("div", undefined, "chat-row");
+    row.classList.toggle("selected-chat", selectedChat === chat.id);
+    const button = node("button", undefined, "chat-link");
     button.type = "button";
     button.classList.toggle("selected-chat", selectedChat === chat.id);
     if (selectedChat === chat.id) button.setAttribute("aria-current", "page");
@@ -128,8 +131,53 @@ function renderHistory() {
     button.append(document.createTextNode(chat.title));
     button.title = chat.title;
     button.addEventListener("click", () => selectChat(chat.id));
-    $("history").append(button);
+    const remove = node("button", "×", "delete-chat");
+    remove.type = "button";
+    remove.setAttribute("aria-label", "Delete chat: " + chat.title);
+    remove.title = "Move to Recently deleted";
+    remove.disabled = active.has(chat.status);
+    remove.addEventListener("click", async () => {
+      try {
+        await api(`/api/chats/${chat.id}`, {method:"DELETE"});
+        if (selectedChat === chat.id) await selectChat(null);
+        await refreshState();
+        toast("Moved to Recently deleted.");
+      } catch (error) { toast(error.message); }
+    });
+    row.append(button, remove);
+    $("history").append(row);
   }
+}
+function renderTrash() {
+  const deleted = state.deleted_chats || [];
+  $("trash-count").textContent = String(deleted.length);
+  $("trash-open").classList.toggle("active", view === "trash");
+  $("trash-view").classList.toggle("hidden", view !== "trash");
+  document.querySelector(".composer-area").classList.toggle("hidden", view === "trash");
+  $("messages").classList.toggle("hidden", view === "trash");
+  if (view !== "trash") return;
+  $("welcome").classList.add("hidden");
+  const days = deleted.map(chat => Math.max(0, Math.ceil((chat.expires_at * 1000 - Date.now()) / 86400000)));
+  const key = JSON.stringify([deleted, days]);
+  if (key === renderedTrash) return;
+  renderedTrash = key;
+  $("trash-list").replaceChildren();
+  if (!deleted.length) $("trash-list").append(node("p", "No recently deleted chats."));
+  deleted.forEach((chat, index) => {
+    const row = node("div", undefined, "trash-item");
+    const copy = node("div");
+    copy.append(node("strong", chat.title), node("small", `${days[index]} ${days[index] === 1 ? "day" : "days"} remaining`));
+    const restore = node("button", "Restore", "button secondary");
+    restore.addEventListener("click", async () => {
+      try {
+        await post(`/api/chats/${chat.id}/restore`, {});
+        await refreshState();
+        toast("Chat restored.");
+      } catch (error) { toast(error.message); }
+    });
+    row.append(copy, restore);
+    $("trash-list").append(row);
+  });
 }
 function planNode(plan) {
   const box = node("div", undefined, "task-plan");
@@ -144,12 +192,12 @@ function planNode(plan) {
   return box;
 }
 function renderThread() {
-  const key = JSON.stringify([selectedChat, turns]);
+  const key = JSON.stringify([view, selectedChat, turns]);
   if (key === renderedThread) return;
   renderedThread = key;
   const conversation = $("conversation");
   const follow = conversation.scrollHeight - conversation.scrollTop - conversation.clientHeight < 120;
-  $("welcome").classList.toggle("hidden", turns.length > 0 || Boolean(selectedChat));
+  $("welcome").classList.toggle("hidden", view === "trash" || turns.length > 0 || Boolean(selectedChat));
   $("messages").replaceChildren();
   for (const turn of turns) {
     const wrapper = node("article", undefined, "chat-turn");
@@ -207,24 +255,20 @@ function render() {
   const current = state.current;
   const busy = Boolean(current && active.has(current.status));
   const sameChat = current?.chat_id === selectedChat;
-  const title = (state.chats || []).find(chat => chat.id === selectedChat)?.title || turns[0]?.prompt || "New chat";
+  const title = view === "trash" ? "Recently deleted" : ((state.chats || []).find(chat => chat.id === selectedChat)?.title || turns[0]?.prompt || "New chat");
   $("connect").classList.add("hidden");
   $("chat-title").textContent = title;
   $("chat-title").title = title;
   $("model-label").textContent = state.model === "anthropic/claude-haiku-5.5" ? "Claude Haiku 5.5" : state.model;
   $("memory-indicator").textContent = state.memory_enabled ? "On" : "Off";
-  $("desktop-target").classList.toggle("hidden", !state.allow_native);
-  $("desktop-target").disabled = busy || desktopSwitching;
-  $("native-target").textContent = state.platform === "darwin" ? "My Mac" : "My computer";
-  if (!desktopSwitching) $("desktop-target").value = state.backend;
   $("active-task").classList.toggle("hidden", !busy || sameChat);
   $("status").textContent = busy ? (sameChat ? names[current.status] : "Another chat is running") : "Ready";
-  $("send").disabled = busy || desktopSwitching;
+  $("send").disabled = busy;
   $("chat-stop").classList.toggle("hidden", !busy || !sameChat);
   $("chat-stop").disabled = current?.status === "stopping";
   $("prompt").placeholder = selectedChat ? "Reply to Zeno…" : "Ask Zeno…";
-  $("practice").disabled = busy || state.backend !== "browser";
-  $("practice").classList.toggle("hidden", state.backend !== "browser");
+  $("practice").disabled = busy;
+  $("practice").classList.toggle("hidden", state.backend !== "browser" && !state.allow_native);
   $("pause").disabled = !current || !["running", "paused"].includes(current.status);
   $("pause").textContent = current?.status === "paused" ? "▶ Resume" : "Ⅱ Pause";
   $("stop").disabled = !busy || current.status === "stopping";
@@ -238,9 +282,14 @@ function render() {
     $("browser-url").title = state.browser.url || "";
   }
   $("screen-wrap").classList.toggle("manual", canManual());
-  document.querySelectorAll(".manual-key, #manual-form button, #manual-text").forEach(el => el.disabled = !canManual() || desktopSwitching);
+  document.querySelectorAll(".manual-key, #manual-form button, #manual-text").forEach(el => el.disabled = !canManual());
   $("approval").classList.toggle("hidden", !sameChat || !current?.pending);
   if (sameChat && current?.pending) {
+    const permission = current.pending.kind === "permission";
+    $("approval-heading").textContent = permission ? "Mac access needed" : "Approval needed";
+    $("approve").textContent = permission ? "Retry connection" : "Approve / send";
+    $("deny").textContent = permission ? "Cancel task" : "Decline";
+    $("reply").classList.toggle("hidden", permission);
     $("approval-question").textContent = current.pending.question;
     $("approval-action").textContent = current.pending.action ? JSON.stringify(current.pending.action, null, 2) : "";
     const key = current.id + ":" + current.events.length;
@@ -248,6 +297,7 @@ function render() {
   }
   renderHistory();
   renderThread();
+  renderTrash();
   renderActivity(current);
 }
 async function downloadArtifact(taskId, filename) {
@@ -264,6 +314,9 @@ async function refreshState() {
   stateBusy = true;
   try {
     state = await (await api("/api/state")).json();
+    if (selectedChat && (state.deleted_chats || []).some(chat => chat.id === selectedChat)) {
+      await selectChat(null);
+    }
     if (!initialized) {
       initialized = true;
       const saved = sessionStorage.getItem("zeno_chat");
@@ -305,7 +358,8 @@ $("task-form").addEventListener("submit", async event => {
     const job = await post("/api/tasks", {prompt:$("prompt").value, mode:$("mode").value, chat_id:selectedChat});
     submittedJobs.add(job.id);
     ++selectionVersion;
-    if (selectedChat !== job.chat_id) { turns = []; setDrawer(false); }
+    setDrawer(false);
+    if (selectedChat !== job.chat_id) turns = [];
     selectedChat = job.chat_id;
     sessionStorage.setItem("zeno_chat", selectedChat);
     if (!turns.some(turn => turn.id === job.id)) turns.push(job);
@@ -322,36 +376,21 @@ $("prompt").addEventListener("keydown", event => {
   if (event.key === "Enter" && (event.metaKey || event.ctrlKey)) $("task-form").requestSubmit();
 });
 $("new-task").addEventListener("click", () => { selectChat(null); $("prompt").value = ""; $("prompt").focus(); });
+$("trash-open").addEventListener("click", () => {
+  ++selectionVersion;
+  view = "trash";
+  selectedChat = null;
+  turns = [];
+  setDrawer(false);
+  $("sidebar").classList.remove("mobile-open");
+  sessionStorage.removeItem("zeno_chat");
+  render();
+  $("conversation").scrollTop = 0;
+});
 $("active-task").addEventListener("click", () => selectChat(state.current.chat_id));
 $("mobile-menu").addEventListener("click", () => $("sidebar").classList.toggle("mobile-open"));
 $("computer-toggle").addEventListener("click", () => setDrawer(!drawerOpen));
 $("computer-close").addEventListener("click", () => setDrawer(false));
-async function switchDesktop(backend) {
-  if (desktopSwitching || !state || backend === state.backend) return;
-  desktopSwitching = true;
-  render();
-  try {
-    const result = await post("/api/desktop", {backend});
-    state.backend = result.backend;
-    state.computer = result.computer;
-    if (backend === "native") state.browser = null;
-    if ($("desktop-dialog").open) $("desktop-dialog").close();
-    if (drawerOpen) refreshScreen();
-    toast(backend === "native" ? "Connected to your personal desktop." : "Connected to the isolated browser.");
-  } catch (error) {
-    if (backend === "native" && state.platform === "darwin") {
-      $("desktop-error").textContent = error.message;
-      if (!$("desktop-dialog").open) $("desktop-dialog").showModal();
-    } else toast(error.message);
-  } finally {
-    desktopSwitching = false;
-    await refreshState();
-    render();
-  }
-}
-$("desktop-target").addEventListener("change", event => switchDesktop(event.target.value));
-$("desktop-close").addEventListener("click", () => $("desktop-dialog").close());
-$("desktop-retry").addEventListener("click", () => switchDesktop("native"));
 $("practice").addEventListener("click", async () => {
   try {
     await post("/api/reset-fixture", {});
@@ -370,7 +409,6 @@ $("chat-stop").addEventListener("click", () => control("stop"));
 $("approve").addEventListener("click", () => control("answer", $("reply").value.trim() || "approve"));
 $("deny").addEventListener("click", () => control("answer", "deny"));
 async function manual(action) {
-  if (desktopSwitching) return;
   try { await post("/api/manual", action); await refreshScreen(); }
   catch (error) { toast(error.message); }
 }

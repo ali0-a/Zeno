@@ -9,7 +9,7 @@ sh local/start-mac.sh
 ```
 
 The first run installs dependencies and prepares `.env.local` if necessary. Set your OpenRouter key
-locally. Open the dashboard link printed in Terminal and choose **My Mac** from the computer selector.
+locally. Open the dashboard link printed in Terminal. Zeno automatically connects to your Mac when a task needs your installed applications, local files, or personal desktop. General web tasks use its isolated browser.
 macOS requires **Screen & System Audio Recording** and **Accessibility** permission for the host app
 identified in the OS prompt. Enable those permissions in System Settings → Privacy & Security, then retry.
 If macOS requires reopening the host app, do so before retrying.
@@ -18,7 +18,7 @@ Zeno can list and open installed applications, type text including Unicode, use 
 and operate the primary display. The desktop screenshot is normalized to mouse-coordinate resolution on
 Retina displays. Each visible interaction is evaluated against a fresh screenshot. Move the pointer to
 a screen corner to stop mouse or keyboard input, or use the dashboard Stop control.
-Switch back to **Isolated browser** to return to the browser preview.
+Each new task chooses its environment automatically.
 
 ## Windows
 

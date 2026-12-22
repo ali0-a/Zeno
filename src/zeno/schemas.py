@@ -184,3 +184,13 @@ class MacAppAction(BaseModel):
         if self.action == "open" and not self.app:
             raise ValueError("Choose the application name from list.")
         return self
+
+
+class PersonalComputerRequest(BaseModel):
+    model_config = ConfigDict(extra="forbid", str_strip_whitespace=True)
+    reason: str = Field(
+        min_length=1, max_length=300, description="Why the current task needs the user's computer"
+    )
+    evidence: str = Field(
+        min_length=1, max_length=1000, description="Exact words from the current user request"
+    )

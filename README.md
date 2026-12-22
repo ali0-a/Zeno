@@ -9,7 +9,9 @@ project, not Meta's Muse or Meta's infrastructure.
 - A working dashboard with task entry, live screenshots, action history and manual takeover.
 - A screenshot → model tool call → validated mouse/keyboard action → screenshot loop.
 - Review mode (approve each input) and opt-in autonomous mode, one task at a time.
-- Pause, resume, stop, user questions, a 24-turn / 5-minute task limit and private task summaries.
+- Pause, resume, stop, user questions, configurable task limits (80 turns / 15 minutes by default).
+- Direct browser navigation, web search, reading visible page text and links, multiple tabs, and downloads.
+- Task plans, progress notes, and downloadable Markdown, text and CSV results.
 - An owned browser preview for development; a worker interface for a dedicated Linux desktop.
 - A native Windows controller, enabled only with an explicit launch flag.
 
@@ -58,10 +60,16 @@ Select **Try a practice task**, then send the suggested prompt. Start in review 
 **Act autonomously** for the isolated practice form. Check the saved receipt in the computer view.
 The practice note lives only in its browser tab. This is an observable test, not a persistent document.
 
-The browser preview uses a fresh Chromium context per application launch. It does not use your
-personal Chrome profile. `CTRL+L`, type a URL, `ENTER` navigates it; screenshots cover page content,
-not the browser's toolbar. Local file URLs are blocked. This preview is a development convenience,
-not a security boundary; use a dedicated VM for tasks involving untrusted websites or accounts.
+The browser preview uses a fresh Chromium context per application launch. For autonomous research, ask
+Zeno to open websites, compare sources, and save a report. It can read visible text and links, search,
+open up to eight tabs, and download files from a selected link (up to 25 MB per file). Results appear in
+the task's download list. Manual `CTRL+L`, type a URL, `ENTER` also navigates. Page screenshots and
+source URLs are visible in the dashboard. The browser routes public HTTP(S) requests and rejects
+private destinations on the local preview. Use a dedicated VM for stronger isolation.
+
+The dedicated Linux and Windows desktops use mouse and keyboard input and the shared planning and
+report-writing tools. The structured browser tools are available in Chromium preview mode.
+Set `ZENO_MAX_STEPS` (1–200) and `ZENO_MAX_SECONDS` (30–3600) in `.env.local` to adjust task limits.
 
 ## Control and data
 
@@ -78,7 +86,7 @@ Screenshots and task context go through OpenRouter to the selected model provide
 in the agent process. The cloud desktop worker receives only its own control token. Runtime history
 is stored in `data/tasks.jsonl` with typed action text redacted; prompts and final answers can still
 contain private information. Runtime data, API keys and browser downloads are excluded from Git.
-The browser preview disables downloads. Native typing currently supports ASCII and the primary display.
+Task files stay under `data/artifacts/`. Native typing currently supports ASCII and the primary display.
 
 ## Verify
 

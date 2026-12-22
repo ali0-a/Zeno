@@ -93,6 +93,7 @@ def create_app(settings: Settings | None = None, desktop=None, provider=None) ->
     @app.get("/api/state")
     async def state():
         engine = app.state.engine
+        browser = await desktop.info() if isinstance(desktop, BrowserDesktop) else None
         return {
             "name": "Zeno",
             "model": settings.model,
@@ -102,6 +103,7 @@ def create_app(settings: Settings | None = None, desktop=None, provider=None) ->
             "max_steps": settings.max_steps,
             "max_seconds": settings.max_seconds,
             "current": engine.current.public() if engine.current else None,
+            "browser": browser,
             "tasks": [
                 {"id": j.id, "prompt": j.prompt, "status": j.status} for j in reversed(engine.jobs.values())
             ],
@@ -163,10 +165,26 @@ def create_app(settings: Settings | None = None, desktop=None, provider=None) ->
             raise HTTPException(409, "Stop the active task first.")
         if not isinstance(desktop, BrowserDesktop):
             raise HTTPException(409, "Practice task is available in browser preview only.")
-        async with desktop.lock:
-            desktop.address = None
-            await desktop.page.set_content((STATIC / "fixture.html").read_text())
+        await desktop.reset()
         return {"ok": True}
+
+    @app.get("/api/tasks/{task_id}/files/{filename}")
+    async def task_file(task_id: str, filename: str):
+        engine = app.state.engine
+        job = engine.jobs.get(task_id)
+        if not job or not any(item["name"] == filename for item in job.artifacts):
+            raise HTTPException(404, "File not found.")
+        path = engine.artifact_dir(job) / filename
+        if not path.is_file() or path.is_symlink():
+            raise HTTPException(404, "File not found.")
+        return FileResponse(path, filename=filename, media_type="application/octet-stream")
+
+    @app.get("/api/tasks/{task_id}")
+    async def task_detail(task_id: str):
+        job = app.state.engine.jobs.get(task_id)
+        if not job:
+            raise HTTPException(404, "Task not found.")
+        return job.public()
 
     app.mount("/static", StaticFiles(directory=STATIC), name="static")
     return app

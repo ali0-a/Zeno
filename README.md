@@ -1,8 +1,7 @@
 # Zeno
 
 Your own personal computer agent, inspired by the experience of handing work to a personal assistant.
-Zeno uses **Claude Haiku 5.5 through OpenRouter** (`anthropic/claude-haiku-5.5`). This is an independent
-project, not Meta's Muse or Meta's infrastructure.
+Zeno uses **Claude Haiku 5.5 through OpenRouter** (`anthropic/claude-haiku-5.5`).
 
 ## Current milestone
 

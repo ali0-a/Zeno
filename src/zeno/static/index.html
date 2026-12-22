@@ -9,68 +9,80 @@
 </head>
 <body>
   <div class="app-shell">
-    <aside class="sidebar">
+    <aside id="sidebar" class="sidebar" aria-label="Chats">
       <a href="/" class="brand" aria-label="Zeno home"><span class="brand-mark">z</span>Zeno</a>
-      <button id="new-task" class="new-task"><span aria-hidden="true">＋</span> New task</button>
-      <div class="nav-label">Recent tasks</div>
-      <div id="history" class="history"><p>No tasks yet</p></div>
+      <button id="new-task" class="new-task"><span aria-hidden="true">＋</span> New chat</button>
+      <div class="nav-label">Chats</div>
+      <div id="history" class="history"><p>No chats yet</p></div>
+      <button id="memory-open" class="memory-nav"><span aria-hidden="true">◇</span> Memory <span id="memory-indicator" class="memory-indicator">On</span></button>
     </aside>
     <main class="main">
       <header class="topbar">
-        <div class="topbar-title"><strong>Workspace</strong><span class="environment-pill" id="computer-label">Connecting…</span></div>
+        <div class="topbar-title"><button id="mobile-menu" class="button secondary mobile-menu" aria-label="Show chats">☰</button><strong id="chat-title">New chat</strong></div>
         <div class="topbar-actions">
+          <button id="active-task" class="button secondary hidden">Task running ↗</button>
           <div class="model-pill"><span class="live-dot"></span><span id="model-label">Claude Haiku 5.5</span></div>
+          <button id="computer-toggle" class="button secondary" aria-expanded="false" aria-controls="computer-panel">◫ Computer</button>
           <div class="theme-switch" role="group" aria-label="Color theme">
             <button type="button" data-theme-choice="light" aria-pressed="true"><span aria-hidden="true">☀</span> Light</button>
             <button type="button" data-theme-choice="dark" aria-pressed="false"><span aria-hidden="true">☾</span> Dark</button>
           </div>
         </div>
       </header>
-      <div class="workspace-grid">
-        <section class="task-panel" aria-label="Task conversation">
-          <div class="panel-heading"><strong>Task</strong><span id="status" class="status">Ready</span></div>
+      <div id="workspace" class="workspace-grid chat-workspace">
+        <section class="task-panel" aria-label="Chat conversation">
           <div class="conversation" id="conversation">
-            <div class="welcome"><span class="welcome-symbol" aria-hidden="true">✳</span><h1>What should Zeno do?</h1></div>
-            <button class="suggestion" id="practice">Try a practice task <span aria-hidden="true">↗</span></button>
-            <div id="task-prompt" class="task-prompt hidden"></div>
-            <div id="plan" class="task-plan hidden" aria-label="Task plan"></div>
-            <div id="timeline" class="timeline" aria-live="polite"></div>
-            <div id="result" class="result hidden"></div>
-            <div id="artifacts" class="artifacts hidden" aria-label="Task downloads"></div>
+            <div class="welcome" id="welcome"><span class="welcome-symbol" aria-hidden="true">✳</span><h1>What should Zeno do?</h1><button class="suggestion" id="practice">Try a practice task <span aria-hidden="true">↗</span></button></div>
+            <div id="messages" class="messages" aria-live="polite"></div>
           </div>
-          <div id="approval" class="approval hidden">
-            <strong>Approval needed</strong><p id="approval-question"></p>
-            <pre id="approval-action"></pre><label class="sr-only" for="reply">Reply to Zeno</label>
-            <input id="reply" placeholder="Optional reply…">
-            <div class="approval-buttons"><button id="deny" class="button secondary">Decline</button><button id="approve" class="button primary">Approve / send</button></div>
-          </div>
-          <form id="task-form" class="composer">
-            <label class="sr-only" for="prompt">Describe your task</label>
-            <textarea id="prompt" placeholder="Ask Zeno…" rows="3" maxlength="6000" required></textarea>
-            <div class="composer-bottom">
-              <select id="mode" aria-label="Action approval mode" aria-describedby="mode-help"><option value="review">Review each action</option><option value="autonomous">Autonomous</option></select>
-              <button id="send" class="send" type="submit" aria-label="Start task">↑</button>
+          <div class="composer-area">
+            <div id="approval" class="approval hidden">
+              <strong>Approval needed</strong><p id="approval-question"></p>
+              <pre id="approval-action"></pre><label class="sr-only" for="reply">Reply to Zeno</label>
+              <input id="reply" placeholder="Optional reply…">
+              <div class="approval-buttons"><button id="deny" class="button secondary">Decline</button><button id="approve" class="button primary">Approve / send</button></div>
             </div>
-            <p class="mode-help" id="mode-help">Approve each input.</p>
-          </form>
+            <form id="task-form" class="composer">
+              <label class="sr-only" for="prompt">Message Zeno</label>
+              <textarea id="prompt" placeholder="Ask Zeno…" rows="3" maxlength="6000" required></textarea>
+              <div class="composer-bottom">
+                <select id="mode" aria-label="Action approval mode" aria-describedby="mode-help"><option value="review">Review each action</option><option value="autonomous">Autonomous</option></select>
+                <span class="composer-status" id="status">Ready</span>
+                <button id="chat-stop" class="button stop hidden" type="button" aria-label="Stop task">■ Stop</button>
+                <button id="send" class="send" type="submit" aria-label="Send message">↑</button>
+              </div>
+              <p class="mode-help" id="mode-help">Approve each input.</p>
+            </form>
+          </div>
         </section>
-        <section class="computer-panel" aria-label="Agent computer">
+        <aside id="computer-panel" class="computer-panel computer-drawer hidden" aria-label="Agent computer">
           <div class="panel-heading desktop-heading">
             <div class="desktop-title"><span class="live-dot"></span><strong>Computer</strong></div>
-            <div class="desktop-controls"><button id="pause" class="button secondary" disabled>Ⅱ Pause</button><button id="stop" class="button stop" disabled>■ Stop</button></div>
+            <div class="desktop-controls"><button id="pause" class="button secondary" disabled>Ⅱ Pause</button><button id="stop" class="button stop" disabled>■ Stop</button><button id="computer-close" class="button secondary icon-button" aria-label="Close computer panel">×</button></div>
           </div>
           <div class="screen-wrap" id="screen-wrap"><img id="screen" alt="Live screenshot of Zeno’s assigned computer" draggable="false"><div id="screen-placeholder">Waiting for screen…</div></div>
           <div class="screen-caption"><span id="view-label">Browser preview</span><span id="steps">0 steps</span></div>
           <div id="browser-status" class="browser-status hidden"><span id="browser-tabs"></span><span id="browser-url"></span></div>
+          <div class="drawer-activity"><strong>Activity</strong><div id="timeline" class="timeline"></div></div>
           <div class="manual-controls">
             <div class="manual-header"><strong>Manual control</strong><span>Pause to take over</span></div>
             <div class="manual-buttons"><button class="button secondary manual-key" data-keys="ENTER">Enter</button><button class="button secondary manual-key" data-keys="TAB">Tab</button><button class="button secondary manual-key" data-keys="ESC">Esc</button><button class="button secondary manual-key" data-keys="CTRL,L">Address bar</button></div>
             <form id="manual-form"><input id="manual-text" aria-label="Text to type on the computer" placeholder="Type on computer…" maxlength="8000"><button class="button secondary" type="submit">Type ↗</button></form>
           </div>
-        </section>
+        </aside>
       </div>
     </main>
   </div>
+  <dialog id="memory-dialog" class="memory-dialog">
+    <div class="memory-heading"><div><h2>Memory</h2><p>Preferences Zeno remembers across chats.</p></div><button id="memory-close" class="button secondary icon-button" aria-label="Close memory">×</button></div>
+    <label class="memory-toggle"><span>Use memory</span><input id="memory-enabled" type="checkbox"></label>
+    <div id="memory-list" class="memory-list"></div>
+    <form id="memory-form" class="memory-form">
+      <label for="memory-key">Preference</label><input id="memory-key" placeholder="e.g. writing_style" maxlength="50" required>
+      <label for="memory-value">What to remember</label><textarea id="memory-value" placeholder="e.g. Keep summaries concise" maxlength="500" required></textarea>
+      <button class="button primary" type="submit">Save preference</button>
+    </form>
+  </dialog>
   <div id="toast" class="toast hidden" role="alert"></div>
   <div id="connect" class="connect-overlay hidden">
     <form id="connect-form" class="connect-card">

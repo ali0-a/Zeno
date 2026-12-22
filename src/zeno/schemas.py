@@ -96,6 +96,7 @@ class TaskRequest(BaseModel):
     model_config = ConfigDict(extra="forbid")
     prompt: str = Field(min_length=1, max_length=6000)
     mode: Literal["review", "autonomous"] = "review"
+    chat_id: str | None = Field(default=None, pattern=r"^[a-f0-9]{32}$")
 
     @model_validator(mode="after")
     def nonblank(self) -> TaskRequest:
@@ -154,3 +155,18 @@ class SaveResult(BaseModel):
         min_length=1, max_length=100, pattern=r"^[A-Za-z0-9][A-Za-z0-9 ._-]*\.(md|txt|csv)$"
     )
     content: str = Field(min_length=1, max_length=60000)
+
+
+class Preference(BaseModel):
+    model_config = ConfigDict(extra="forbid", str_strip_whitespace=True)
+    key: str = Field(min_length=1, max_length=50, pattern=r"^[a-z0-9_ -]+$")
+    value: str = Field(min_length=1, max_length=500)
+
+
+class RememberPreference(Preference):
+    evidence: str = Field(min_length=3, max_length=1000, description="Exact quote from the user's own words")
+
+
+class RecallRequest(BaseModel):
+    model_config = ConfigDict(extra="forbid", str_strip_whitespace=True)
+    query: str = Field(min_length=1, max_length=500)

@@ -12,10 +12,12 @@ project, not Meta's Muse or Meta's infrastructure.
 - Pause, resume, stop, user questions, configurable task limits (80 turns / 15 minutes by default).
 - Direct browser navigation, web search, reading visible page text and links, multiple tabs, and downloads.
 - Task plans, progress notes, and downloadable Markdown, text and CSV results.
+- Separate conversations with persisted follow-ups, completed task history, and editable preference memory.
+- A chat-first dashboard with the computer panel appearing when the agent uses its computer tools.
 - An owned browser preview for development; a worker interface for a dedicated Linux desktop.
 - A native Windows controller, enabled only with an explicit launch flag.
 
-This is an early, single-user prototype. Persistent memory, scheduling, multi-user accounts,
+This is an early, single-user prototype. Scheduling, multi-user accounts,
 automatic VM provisioning and production deployment are future milestones. Cloud hosting is not
 created by installing this repository. The browser preview is not a dedicated virtual computer.
 
@@ -72,6 +74,14 @@ report-writing tools. The structured browser tools are available in Chromium pre
 Set `ZENO_MAX_STEPS` (1–200) and `ZENO_MAX_SECONDS` (30–3600) in `.env.local` to adjust task limits.
 
 ## Control and data
+
+Start a new chat to keep distinct tasks separate, or reply in an existing chat to continue its context.
+The agent uses recent messages from that chat and can recall related completed tasks across chats.
+It can remember expressed preferences, such as report style and file format, from the user's own messages.
+Open **Memory** to add, change, remove, or disable preferences and cross-chat recall. Memory is stored
+locally in `data/memory.json` along with the conversations in `data/tasks.jsonl`. This is contextual
+memory passed to the model when relevant, not model training. Turning memory off keeps chat history
+and same-chat follow-ups available while disabling automatic preference use and cross-chat recall.
 
 In **review mode**, Zeno waits for approval before every input. In **autonomous mode**, it relies
 on the model to ask before consequential actions. Those model instructions are not a dependable

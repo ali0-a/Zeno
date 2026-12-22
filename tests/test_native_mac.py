@@ -1,0 +1,106 @@
+import io
+import sys
+from pathlib import Path
+from types import SimpleNamespace
+
+import pytest
+from fastapi.testclient import TestClient
+from helpers import FakeDesktop, ScriptProvider
+from PIL import Image
+
+from zeno.app import create_app
+from zeno.config import Settings
+from zeno.desktop import NativeDesktop, decode_frame
+from zeno.schemas import Action
+
+
+class StubMac(NativeDesktop):
+    async def start(self):
+        self.name = "Your Mac"
+
+    @staticmethod
+    def mac_permissions(request=False):
+        return {"accessibility": True, "screen_recording": True}
+
+    async def _capture(self):
+        return FakeDesktop().frame
+
+    async def _execute(self, action):
+        pass
+
+
+def test_switch_to_mac_requires_opt_in_and_can_return_to_browser(tmp_path, monkeypatch):
+    monkeypatch.setattr("zeno.app.NativeDesktop", StubMac)
+    settings = Settings(data_dir=tmp_path, allow_native=True)
+    with TestClient(create_app(settings, FakeDesktop(), ScriptProvider())) as client:
+        assert client.post("/api/desktop", json={"backend": "native"}).status_code == 401
+        client.headers["X-Zeno-Token"] = settings.access_token
+        assert client.post("/api/desktop", json={"backend": "native"}).json()["backend"] == "native"
+        assert client.get("/api/state").json()["computer"] == "Your Mac"
+        assert settings.backend == "native"
+        assert client.post("/api/desktop", json={"backend": "browser"}).json()["backend"] == "browser"
+        assert settings.backend == "browser"
+
+
+def test_disabled_or_denied_mac_controller_keeps_browser(tmp_path, monkeypatch):
+    class DeniedMac(StubMac):
+        @staticmethod
+        def mac_permissions(request=False):
+            return {"accessibility": False, "screen_recording": True}
+
+    monkeypatch.setattr("zeno.app.NativeDesktop", DeniedMac)
+    monkeypatch.setattr("zeno.app.sys.platform", "darwin")
+    settings = Settings(data_dir=tmp_path, allow_native=False)
+    with TestClient(create_app(settings, FakeDesktop(), ScriptProvider())) as client:
+        client.headers["X-Zeno-Token"] = settings.access_token
+        assert client.post("/api/desktop", json={"backend": "native"}).status_code == 403
+        settings.allow_native = True
+        assert client.post("/api/desktop", json={"backend": "native"}).status_code == 409
+        assert client.get("/api/state").json()["backend"] == "browser"
+
+
+@pytest.mark.skipif(sys.platform != "darwin", reason="Mac coordinate convention")
+async def test_retina_capture_and_input_share_logical_coordinates():
+    actions = []
+    desktop = NativeDesktop()
+    desktop.gui = SimpleNamespace(
+        screenshot=lambda: Image.new("RGB", (1600, 1000), "white"),
+        size=lambda: (800, 500),
+        failSafeCheck=lambda: None,
+        FailSafeException=RuntimeError,
+        click=lambda x, y, **kw: actions.append((x, y, kw)),
+        hotkey=lambda *keys: actions.append(keys),
+    )
+    frame = await desktop.screenshot()
+    assert (frame.width, frame.height) == (800, 500)
+    await desktop.execute(Action(action="right_click", x=400, y=250))
+    await desktop.execute(Action(action="key", keys=["META", "S"]))
+    assert actions == [(400, 250, {"button": "right"}), ("command", "s")]
+    with pytest.raises(ValueError, match="outside"):
+        await desktop.execute(Action(action="click", x=800, y=20))
+
+
+@pytest.mark.skipif(sys.platform != "darwin", reason="Mac application launch")
+async def test_mac_app_launch_only_resolves_installed_application_names(monkeypatch):
+    desktop = NativeDesktop()
+    calls = []
+    desktop.gui = SimpleNamespace(failSafeCheck=lambda: None, FailSafeException=RuntimeError)
+    monkeypatch.setattr(
+        desktop, "installed_mac_apps", lambda: {"calculator": Path("/System/Applications/Calculator.app")}
+    )
+    monkeypatch.setattr("zeno.desktop.subprocess.run", lambda args, **kwargs: calls.append(args))
+    assert (await desktop.mac_app())["applications"] == ["Calculator"]
+    assert "error" in await desktop.mac_app("--args")
+    assert not calls
+    assert (await desktop.mac_app("Calculator"))["opened"] == "Calculator"
+    assert calls == [["/usr/bin/open", "-a", "/System/Applications/Calculator.app"]]
+
+
+def test_desktop_change_detection_rejects_unrelated_screen():
+    def frame(color):
+        output = io.BytesIO()
+        Image.new("RGB", (80, 60), color).save(output, format="PNG")
+        return decode_frame(output.getvalue())
+
+    assert NativeDesktop.same_screen(frame("white"), frame("white"))
+    assert not NativeDesktop.same_screen(frame("white"), frame("black"))

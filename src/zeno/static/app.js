@@ -30,6 +30,7 @@ if (hash.has("token")) {
 }
 let state = null, selectedChat = null, turns = [], initialized = false;
 let stateBusy = false, screenBusy = false, screenUrl = null, drawerOpen = false;
+let desktopSwitching = false;
 let selectionVersion = 0, pendingKey = "", renderedThread = "", renderedHistory = "", renderedActivity = "";
 const computerSeen = new Set();
 const submittedJobs = new Set();
@@ -212,9 +213,13 @@ function render() {
   $("chat-title").title = title;
   $("model-label").textContent = state.model === "anthropic/claude-haiku-5.5" ? "Claude Haiku 5.5" : state.model;
   $("memory-indicator").textContent = state.memory_enabled ? "On" : "Off";
+  $("desktop-target").classList.toggle("hidden", !state.allow_native);
+  $("desktop-target").disabled = busy || desktopSwitching;
+  $("native-target").textContent = state.platform === "darwin" ? "My Mac" : "My computer";
+  if (!desktopSwitching) $("desktop-target").value = state.backend;
   $("active-task").classList.toggle("hidden", !busy || sameChat);
   $("status").textContent = busy ? (sameChat ? names[current.status] : "Another chat is running") : "Ready";
-  $("send").disabled = busy;
+  $("send").disabled = busy || desktopSwitching;
   $("chat-stop").classList.toggle("hidden", !busy || !sameChat);
   $("chat-stop").disabled = current?.status === "stopping";
   $("prompt").placeholder = selectedChat ? "Reply to Zeno…" : "Ask Zeno…";
@@ -233,7 +238,7 @@ function render() {
     $("browser-url").title = state.browser.url || "";
   }
   $("screen-wrap").classList.toggle("manual", canManual());
-  document.querySelectorAll(".manual-key, #manual-form button, #manual-text").forEach(el => el.disabled = !canManual());
+  document.querySelectorAll(".manual-key, #manual-form button, #manual-text").forEach(el => el.disabled = !canManual() || desktopSwitching);
   $("approval").classList.toggle("hidden", !sameChat || !current?.pending);
   if (sameChat && current?.pending) {
     $("approval-question").textContent = current.pending.question;
@@ -321,6 +326,32 @@ $("active-task").addEventListener("click", () => selectChat(state.current.chat_i
 $("mobile-menu").addEventListener("click", () => $("sidebar").classList.toggle("mobile-open"));
 $("computer-toggle").addEventListener("click", () => setDrawer(!drawerOpen));
 $("computer-close").addEventListener("click", () => setDrawer(false));
+async function switchDesktop(backend) {
+  if (desktopSwitching || !state || backend === state.backend) return;
+  desktopSwitching = true;
+  render();
+  try {
+    const result = await post("/api/desktop", {backend});
+    state.backend = result.backend;
+    state.computer = result.computer;
+    if (backend === "native") state.browser = null;
+    if ($("desktop-dialog").open) $("desktop-dialog").close();
+    if (drawerOpen) refreshScreen();
+    toast(backend === "native" ? "Connected to your personal desktop." : "Connected to the isolated browser.");
+  } catch (error) {
+    if (backend === "native" && state.platform === "darwin") {
+      $("desktop-error").textContent = error.message;
+      if (!$("desktop-dialog").open) $("desktop-dialog").showModal();
+    } else toast(error.message);
+  } finally {
+    desktopSwitching = false;
+    await refreshState();
+    render();
+  }
+}
+$("desktop-target").addEventListener("change", event => switchDesktop(event.target.value));
+$("desktop-close").addEventListener("click", () => $("desktop-dialog").close());
+$("desktop-retry").addEventListener("click", () => switchDesktop("native"));
 $("practice").addEventListener("click", async () => {
   try {
     await post("/api/reset-fixture", {});
@@ -339,6 +370,7 @@ $("chat-stop").addEventListener("click", () => control("stop"));
 $("approve").addEventListener("click", () => control("answer", $("reply").value.trim() || "approve"));
 $("deny").addEventListener("click", () => control("answer", "deny"));
 async function manual(action) {
+  if (desktopSwitching) return;
   try { await post("/api/manual", action); await refreshScreen(); }
   catch (error) { toast(error.message); }
 }

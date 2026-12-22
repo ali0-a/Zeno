@@ -1,8 +1,11 @@
 from __future__ import annotations
 
+import asyncio
 import secrets
+import sys
 from contextlib import asynccontextmanager
 from pathlib import Path
+from typing import Literal
 
 from fastapi import FastAPI, HTTPException, Request
 from fastapi.responses import FileResponse, JSONResponse, Response
@@ -30,8 +33,14 @@ class MemoryToggle(BaseModel):
     enabled: bool
 
 
+class DesktopTarget(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    backend: Literal["browser", "native"]
+
+
 def create_app(settings: Settings | None = None, desktop=None, provider=None) -> FastAPI:
     settings = settings or Settings.load()
+    desktop_cache = {}
 
     @asynccontextmanager
     async def lifespan(app):
@@ -48,11 +57,15 @@ def create_app(settings: Settings | None = None, desktop=None, provider=None) ->
                 raise ValueError("ZENO_BACKEND must be browser, remote or native.")
         try:
             await desktop.start()
+            desktop_cache[settings.backend] = desktop
             app.state.engine = Engine(settings, desktop, provider)
             yield
         finally:
             if hasattr(app.state, "engine"):
                 await app.state.engine.close()
+                for other in desktop_cache.values():
+                    if other is not app.state.engine.desktop:
+                        await other.close()
             else:
                 await provider.close()
                 await desktop.close()
@@ -103,6 +116,8 @@ def create_app(settings: Settings | None = None, desktop=None, provider=None) ->
             "name": "Zeno",
             "model": settings.model,
             "backend": settings.backend,
+            "allow_native": settings.allow_native,
+            "platform": sys.platform,
             "computer": desktop.name,
             "key_configured": bool(settings.api_key),
             "max_steps": settings.max_steps,
@@ -123,6 +138,47 @@ def create_app(settings: Settings | None = None, desktop=None, provider=None) ->
         except Exception:
             raise HTTPException(503, "Desktop screenshot unavailable.") from None
         return Response(frame.png, media_type="image/png")
+
+    @app.post("/api/desktop")
+    async def switch_desktop(body: DesktopTarget):
+        nonlocal desktop
+        if not settings.allow_native or settings.backend == "remote":
+            raise HTTPException(403, "This dashboard was not launched with personal desktop control enabled.")
+        engine = app.state.engine
+        async with engine.start_lock, engine.control_lock:
+            if engine.runner and not engine.runner.done():
+                raise HTTPException(409, "Stop the active task before switching computers.")
+            if settings.backend == body.backend:
+                return {"backend": settings.backend, "computer": desktop.name}
+            candidate = desktop_cache.get(body.backend)
+            if candidate is None:
+                candidate = (
+                    BrowserDesktop(settings.data_dir) if body.backend == "browser" else NativeDesktop()
+                )
+            try:
+                if body.backend == "native" and sys.platform == "darwin":
+                    permissions = await asyncio.to_thread(NativeDesktop.mac_permissions, True)
+                    if not all(permissions.values()):
+                        raise DesktopError(
+                            "Grant Zeno's host app Keyboard/Accessibility and Screen Recording access "
+                            "in System Settings → Privacy & Security, then try My Mac again."
+                        )
+                if body.backend not in desktop_cache:
+                    await candidate.start()
+                    desktop_cache[body.backend] = candidate
+                else:
+                    await candidate.screenshot()
+            except DesktopError as error:
+                if body.backend not in desktop_cache:
+                    await candidate.close()
+                raise HTTPException(409, str(error)) from None
+            except Exception:
+                if body.backend not in desktop_cache:
+                    await candidate.close()
+                raise HTTPException(503, "Could not connect to the selected desktop.") from None
+            desktop = engine.desktop = candidate
+            settings.backend = body.backend
+            return {"backend": settings.backend, "computer": desktop.name}
 
     @app.post("/api/tasks", status_code=201)
     async def start_task(body: TaskRequest):

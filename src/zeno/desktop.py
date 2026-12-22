@@ -4,6 +4,7 @@ import asyncio
 import io
 import ipaddress
 import socket
+import subprocess
 import sys
 import time
 import uuid
@@ -11,7 +12,7 @@ from pathlib import Path
 from urllib.parse import quote_plus, urlparse
 
 import httpx
-from PIL import Image
+from PIL import Image, ImageChops, ImageStat
 
 from .schemas import Action, BrowseAction, Frame
 
@@ -311,6 +312,8 @@ class BrowserDesktop(Desktop):
             await self.page.mouse.click(action.x, action.y)
         elif action.action == "double_click":
             await self.page.mouse.dblclick(action.x, action.y)
+        elif action.action == "right_click":
+            await self.page.mouse.click(action.x, action.y, button="right")
         elif action.action == "move":
             await self.page.mouse.move(action.x, action.y)
         elif action.action == "drag":
@@ -367,25 +370,63 @@ class BrowserDesktop(Desktop):
 class NativeDesktop(Desktop):
     name = "Desktop"
 
+    @staticmethod
+    def mac_permissions(request: bool = False) -> dict[str, bool]:
+        try:
+            import Quartz
+        except ImportError:
+            raise DesktopError("Install Zeno's native Mac dependencies first.") from None
+        screen = bool(Quartz.CGPreflightScreenCaptureAccess())
+        accessibility = bool(Quartz.CGPreflightPostEventAccess())
+        if request:
+            if not screen:
+                Quartz.CGRequestScreenCaptureAccess()
+            if not accessibility:
+                Quartz.CGRequestPostEventAccess()
+            screen = bool(Quartz.CGPreflightScreenCaptureAccess())
+            accessibility = bool(Quartz.CGPreflightPostEventAccess())
+        return {"screen_recording": screen, "accessibility": accessibility}
+
     async def start(self) -> None:
-        if sys.platform not in {"win32", "linux"}:
-            raise DesktopError("Native control is only enabled on Windows or the isolated Linux desktop.")
+        if sys.platform not in {"darwin", "win32", "linux"}:
+            raise DesktopError("Native control requires macOS, Windows or a Linux desktop.")
+        if sys.platform == "darwin":
+            permissions = self.mac_permissions()
+            if not all(permissions.values()):
+                missing = [
+                    label
+                    for key, label in (
+                        ("screen_recording", "Screen & System Audio Recording"),
+                        ("accessibility", "Accessibility"),
+                    )
+                    if not permissions[key]
+                ]
+                raise DesktopError("macOS permission required: " + ", ".join(missing) + ".")
         if sys.platform == "win32":
             import ctypes
 
             ctypes.windll.shcore.SetProcessDpiAwareness(2)
-        import pyautogui
+        try:
+            import pyautogui
+        except ImportError:
+            raise DesktopError("Install Zeno's native desktop dependencies first.") from None
 
         self.gui = pyautogui
         self.gui.FAILSAFE = True
         self.gui.PAUSE = 0.12
-        self.name = "Windows desktop" if sys.platform == "win32" else "Cloud desktop"
+        self.name = {"darwin": "Your Mac", "win32": "Windows desktop", "linux": "Linux desktop"}[sys.platform]
         await self.screenshot()
 
     async def _capture(self) -> Frame:
         def capture():
             image = self.gui.screenshot()
-            if image.size != tuple(self.gui.size()):
+            width, height = self.gui.size()
+            if sys.platform == "darwin" and image.size != (width, height):
+                scale_x, scale_y = image.width / width, image.height / height
+                if abs(scale_x - scale_y) > 0.03 or min(scale_x, scale_y) < 0.95:
+                    raise DesktopError("Use one primary Mac display with matching screenshot coordinates.")
+                image = image.resize((width, height), Image.Resampling.LANCZOS)
+            if image.size != (width, height):
                 raise DesktopError(
                     "Display scaling does not match screenshot coordinates. Use one primary display."
                 )
@@ -395,13 +436,86 @@ class NativeDesktop(Desktop):
 
         return await asyncio.to_thread(capture)
 
+    @staticmethod
+    def same_screen(before: Frame, after: Frame) -> bool:
+        if (before.width, before.height) != (after.width, after.height):
+            return False
+        left = Image.open(io.BytesIO(before.png)).convert("RGB").resize((96, 96))
+        right = Image.open(io.BytesIO(after.png)).convert("RGB").resize((96, 96))
+        return max(ImageStat.Stat(ImageChops.difference(left, right)).mean) < 3.0
+
+    def _type_mac(self, text: str) -> None:
+        import Quartz
+
+        for part in text.splitlines(keepends=True) or [text]:
+            ending = part.endswith(("\n", "\r"))
+            body = part.rstrip("\r\n") if ending else part
+            for i in range(0, len(body), 20):
+                self.gui.failSafeCheck()
+                chunk = body[i : i + 20]
+                length = len(chunk.encode("utf-16-le")) // 2
+                for down in (True, False):
+                    event = Quartz.CGEventCreateKeyboardEvent(None, 0, down)
+                    Quartz.CGEventKeyboardSetUnicodeString(event, length, chunk)
+                    Quartz.CGEventPost(Quartz.kCGHIDEventTap, event)
+                time.sleep(0.02)
+            if ending:
+                self.gui.press("enter")
+
+    def installed_mac_apps(self) -> dict[str, Path]:
+        locations = (
+            Path("/Applications"),
+            Path("/System/Applications"),
+            Path("/System/Applications/Utilities"),
+            Path.home() / "Applications",
+        )
+        apps = {}
+        for directory in locations:
+            if directory.is_dir():
+                for path in sorted(directory.glob("*.app")):
+                    apps.setdefault(path.stem.casefold(), path)
+        return apps
+
+    async def mac_app(self, app: str | None = None) -> dict:
+        if sys.platform != "darwin":
+            raise DesktopError("Direct app launch is available on the Mac desktop.")
+        async with self.lock:
+            apps = self.installed_mac_apps()
+            if app is None:
+                return {"applications": sorted(path.stem for path in apps.values())[:200]}
+            match = apps.get(app.strip().casefold())
+            if match is None:
+                return {"error": "App not found. List the installed applications and choose the exact name."}
+
+            def launch():
+                self.gui.failSafeCheck()
+                subprocess.run(
+                    ["/usr/bin/open", "-a", str(match)],
+                    check=True,
+                    timeout=12,
+                    stdout=subprocess.DEVNULL,
+                    stderr=subprocess.DEVNULL,
+                )
+
+            try:
+                await asyncio.to_thread(launch)
+            except (subprocess.SubprocessError, OSError):
+                return {"error": "macOS could not open that application."}
+            except self.gui.FailSafeException:
+                raise DesktopError("Emergency stop: mouse moved to a screen corner.") from None
+            await asyncio.sleep(1.0)
+            return {"opened": match.stem}
+
     async def _execute(self, action: Action) -> None:
         def perform():
             gui = self.gui
+            gui.failSafeCheck()
             if action.action == "click":
                 gui.click(action.x, action.y)
             elif action.action == "double_click":
                 gui.doubleClick(action.x, action.y, interval=0.12)
+            elif action.action == "right_click":
+                gui.click(action.x, action.y, button="right")
             elif action.action == "move":
                 gui.moveTo(action.x, action.y, duration=0.15)
             elif action.action == "drag":
@@ -412,13 +526,21 @@ class NativeDesktop(Desktop):
                     gui.mouseUp()
             elif action.action == "type":
                 text = action.text or ""
-                if not text.isascii():
+                if sys.platform == "darwin":
+                    self._type_mac(text)
+                elif not text.isascii():
                     raise ValueError(
                         "Native typing currently supports ASCII; enter other characters manually."
                     )
-                gui.write(text, interval=0.0001)
+                else:
+                    gui.write(text, interval=0.0001)
             elif action.action == "key":
-                mapping = {"CTRL": "ctrl", "META": "win", "ESC": "esc", "SPACE": "space"}
+                mapping = {
+                    "CTRL": "ctrl",
+                    "META": "command" if sys.platform == "darwin" else "win",
+                    "ESC": "esc",
+                    "SPACE": "space",
+                }
                 gui.hotkey(*(mapping.get(key, key.lower()) for key in action.keys or []))
             elif action.action == "scroll":
                 gui.moveTo(action.x, action.y)
@@ -428,11 +550,16 @@ class NativeDesktop(Desktop):
                 else:
                     gui.scroll(action.amount if direction == "up" else -action.amount)
 
+        if action.action == "screenshot":
+            return
         if action.action == "wait":
             await asyncio.sleep(action.seconds)
         else:
             # Do not cancel this thread while it is delivering input; wait for acknowledgement.
-            await asyncio.to_thread(perform)
+            try:
+                await asyncio.to_thread(perform)
+            except self.gui.FailSafeException:
+                raise DesktopError("Emergency stop: mouse moved to a screen corner.") from None
 
 
 class RemoteDesktop(Desktop):

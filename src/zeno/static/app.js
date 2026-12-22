@@ -1,6 +1,28 @@
 "use strict";
 const $ = (id) => document.getElementById(id);
 const active = new Set(["running", "paused", "awaiting_approval", "stopping"]);
+const themeButtons = document.querySelectorAll("[data-theme-choice]");
+const systemTheme = window.matchMedia("(prefers-color-scheme: dark)");
+let selectedTheme = localStorage.getItem("zeno_theme");
+
+function applyTheme(theme) {
+  document.documentElement.dataset.theme = theme;
+  themeButtons.forEach(button => {
+    button.setAttribute("aria-pressed", String(button.dataset.themeChoice === theme));
+  });
+}
+
+themeButtons.forEach(button => button.addEventListener("click", () => {
+  selectedTheme = button.dataset.themeChoice;
+  localStorage.setItem("zeno_theme", selectedTheme);
+  applyTheme(selectedTheme);
+}));
+if (!["light", "dark"].includes(selectedTheme)) selectedTheme = null;
+applyTheme(selectedTheme || (systemTheme.matches ? "dark" : "light"));
+systemTheme.addEventListener("change", event => {
+  if (!selectedTheme) applyTheme(event.matches ? "dark" : "light");
+});
+
 let token = sessionStorage.getItem("zeno_token") || "";
 const hash = new URLSearchParams(location.hash.slice(1));
 if (hash.has("token")) {
@@ -40,7 +62,7 @@ function render() {
   $("connect").classList.add("hidden");
   $("computer-label").textContent = state.computer;
   $("model-label").textContent = state.model === "anthropic/claude-haiku-5.5" ? "Claude Haiku 5.5" : state.model;
-  $("view-label").textContent = state.backend === "browser" ? "Zeno’s isolated browser · preview" : state.computer;
+  $("view-label").textContent = state.backend === "browser" ? "Browser preview" : state.computer;
   $("status").textContent = job ? names[job.status] || job.status : "Ready";
   $("status").dataset.state = job?.status || "ready";
   $("steps").textContent = `${job?.steps || 0} / ${state.max_steps} steps`;
@@ -53,12 +75,13 @@ function render() {
   document.querySelectorAll(".manual-key, #manual-form button, #manual-text").forEach(el => el.disabled = !canManual());
   const showJob = Boolean(job);
   document.querySelector(".welcome").classList.toggle("hidden", showJob);
+  $("practice").classList.toggle("hidden", Boolean(busy) || state.backend !== "browser");
   $("task-prompt").classList.toggle("hidden", !showJob);
   $("task-prompt").textContent = job?.prompt || "";
   $("result").classList.toggle("hidden", !job?.summary);
   $("result").textContent = job?.summary || "";
   $("timeline").replaceChildren();
-  const events = (job?.events || []).slice(-9);
+  const events = (job?.events || []).filter(event => event.kind !== "thinking").slice(-9);
   for (const event of events) {
     const row = node("div", undefined, "event");
     row.append(node("span", event.kind === "error" ? "!" : event.kind === "thinking" ? "·" : "✓", "event-icon"));
@@ -67,7 +90,7 @@ function render() {
     row.append(content); $("timeline").append(row);
   }
   $("history").replaceChildren();
-  if (!state.tasks.length) $("history").append(node("p", "Your first task starts here."));
+  if (!state.tasks.length) $("history").append(node("p", "No tasks yet"));
   for (const task of state.tasks.slice(0, 12)) {
     const item = node("button", task.prompt); item.title = `${names[task.status] || task.status} · ${task.prompt}`;
     item.addEventListener("click", () => { $("prompt").value = task.prompt; $("prompt").focus(); });
@@ -112,8 +135,8 @@ $("task-form").addEventListener("submit", async (event) => {
   catch (error) { toast(error.message); }
 });
 $("mode").addEventListener("change", () => {
-  $("mode-help").textContent = $("mode").value === "review" ? "You approve each mouse or keyboard action."
-    : "Zeno acts without per-action review. It may ask for important decisions. Use an isolated computer.";
+  $("mode-help").textContent = $("mode").value === "review" ? "Approve each input."
+    : "Actions run without individual approval.";
 });
 $("prompt").addEventListener("keydown", event => { if (event.key === "Enter" && (event.metaKey || event.ctrlKey)) $("task-form").requestSubmit(); });
 $("new-task").addEventListener("click", () => { $("prompt").value = ""; $("prompt").focus(); });

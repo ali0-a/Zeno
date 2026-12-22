@@ -5,7 +5,6 @@ import json
 import os
 import time
 import uuid
-from collections import deque
 from dataclasses import dataclass, field
 from datetime import datetime, timezone
 from pathlib import Path
@@ -14,8 +13,18 @@ from pydantic import ValidationError
 
 from .config import Settings
 from .desktop import BrowserDesktop, Desktop, DesktopError
+from .memory import Memory, relevant_tasks
 from .provider import SYSTEM, ProviderError
-from .schemas import Action, BrowseAction, Frame, PlanUpdate, SaveResult, TaskRequest
+from .schemas import (
+    Action,
+    BrowseAction,
+    Frame,
+    PlanUpdate,
+    RecallRequest,
+    RememberPreference,
+    SaveResult,
+    TaskRequest,
+)
 
 ACTIVE = {"running", "paused", "awaiting_approval", "stopping"}
 
@@ -47,6 +56,13 @@ class Job:
     revision: int = 0
     plan: dict | None = None
     artifacts: list[dict] = field(default_factory=list)
+    chat_id: str = ""
+    replies: list[dict] = field(default_factory=list)
+    used_computer: bool = False
+
+    def __post_init__(self) -> None:
+        if not self.chat_id:
+            self.chat_id = self.id
 
     def public(self) -> dict:
         return {
@@ -63,6 +79,9 @@ class Job:
                 "created",
                 "plan",
                 "artifacts",
+                "chat_id",
+                "replies",
+                "used_computer",
             )
         }
 
@@ -77,6 +96,7 @@ class Engine:
         self.control_lock = asyncio.Lock()
         self.settings.data_dir.mkdir(parents=True, exist_ok=True, mode=0o700)
         self.journal = self.settings.data_dir / "tasks.jsonl"
+        self.memory = Memory(self.settings.data_dir)
         self.restore_history()
 
     def restore_history(self) -> None:
@@ -84,28 +104,95 @@ class Engine:
             return
         allowed = {"completed", "failed", "stopped", "limit_reached"}
         with self.journal.open(encoding="utf-8") as file:
-            for line in deque(file, maxlen=100):
+            for line in file:
                 try:
                     record = json.loads(line)
-                    if record["status"] not in allowed or uuid.UUID(hex=record["id"]).hex != record["id"]:
+                    if (
+                        record["status"] not in allowed | ACTIVE
+                        or uuid.UUID(hex=record["id"]).hex != record["id"]
+                    ):
                         continue
+                    chat_id = record.get("chat_id") or record["id"]
+                    if uuid.UUID(hex=chat_id).hex != chat_id:
+                        continue
+                    interrupted = record["status"] in ACTIVE
                     job = Job(
                         prompt=record["prompt"],
                         mode=record["mode"],
                         id=record["id"],
-                        status=record["status"],
+                        status="stopped" if interrupted else record["status"],
                         steps=record["steps"],
-                        summary=record["summary"],
+                        summary="Interrupted by an application restart."
+                        if interrupted
+                        else record["summary"],
                         events=record.get("events", []),
                         created=record["created"],
                         plan=record.get("plan"),
                         artifacts=record.get("artifacts", []),
+                        chat_id=chat_id,
+                        replies=record.get("replies", []),
+                        used_computer=record.get(
+                            "used_computer", any(e.get("kind") == "action" for e in record.get("events", []))
+                        ),
                     )
                     self.jobs[job.id] = job
                 except (ValueError, KeyError, TypeError):
                     continue
         if self.jobs:
-            self.current = next(reversed(self.jobs.values()))
+            self.current = max(self.jobs.values(), key=lambda job: job.created)
+
+    def persist(self, job: Job) -> None:
+        record = job.public()
+        record["pending"] = None
+        fd = os.open(self.journal, os.O_WRONLY | os.O_CREAT | os.O_APPEND, 0o600)
+        with os.fdopen(fd, "a", encoding="utf-8") as file:
+            file.write(json.dumps(record, ensure_ascii=False) + "\n")
+
+    def chat_jobs(self, chat_id: str) -> list[Job]:
+        return sorted(
+            (job for job in self.jobs.values() if job.chat_id == chat_id), key=lambda job: job.created
+        )
+
+    def chats(self) -> list[dict]:
+        groups: dict[str, list[Job]] = {}
+        for job in sorted(self.jobs.values(), key=lambda item: item.created):
+            groups.setdefault(job.chat_id, []).append(job)
+        return sorted(
+            [
+                {
+                    "id": chat_id,
+                    "title": jobs[0].prompt[:100],
+                    "latest_id": jobs[-1].id,
+                    "status": jobs[-1].status,
+                    "updated": jobs[-1].created,
+                    "turns": len(jobs),
+                }
+                for chat_id, jobs in groups.items()
+            ],
+            key=lambda chat: chat["updated"],
+            reverse=True,
+        )
+
+    @staticmethod
+    def user_texts(job: Job) -> list[str]:
+        return [job.prompt, *[reply["answer"] for reply in job.replies]]
+
+    def conversation_context(self, job: Job) -> dict:
+        previous = [item for item in self.chat_jobs(job.chat_id) if item.id != job.id]
+        turns = [
+            {
+                "request": item.prompt,
+                "replies": item.replies,
+                "result": item.summary[:3500],
+                "files": [file["name"] for file in item.artifacts],
+            }
+            for item in previous[-12:]
+        ]
+        context = {"same_chat": turns}
+        if self.memory.enabled:
+            context["preferences"] = self.memory.public()["preferences"]
+            context["related_past_tasks"] = relevant_tasks(self.jobs.values(), job.prompt, job.chat_id)
+        return context
 
     def event(self, job: Job, kind: str, message: str, action: dict | None = None) -> None:
         job.events.append(
@@ -118,14 +205,14 @@ class Engine:
                 raise ValueError("A task is already active. Stop it before starting another.")
             if self.desktop.unavailable:
                 raise ValueError("Restart the desktop after the uncertain action result.")
-            job = Job(prompt=request.prompt, mode=request.mode)
+            if request.chat_id and not self.chat_jobs(request.chat_id):
+                raise ValueError("This conversation does not exist.")
+            job = Job(prompt=request.prompt, mode=request.mode, chat_id=request.chat_id or "")
             job.resume.set()
             job.deadline = time.monotonic() + self.settings.max_seconds
             self.jobs[job.id] = self.current = job
-            # Keep an in-memory window; the private journal retains finished task summaries.
-            if len(self.jobs) > 100:
-                self.jobs.pop(next(iter(self.jobs)))
             self.event(job, "started", f"Task started in {job.mode} mode.")
+            self.persist(job)
             self.runner = asyncio.create_task(self.run(job))
             return job
 
@@ -159,6 +246,9 @@ class Engine:
         job.pending = None
         await self.checkpoint(job)
         job.status = "running"
+        if action is None and job.answer:
+            job.replies.append({"question": prompt, "answer": job.answer})
+            self.persist(job)
         return job.answer
 
     async def infer(self, job: Job, messages: list[dict]) -> dict:
@@ -216,14 +306,24 @@ class Engine:
         return f"Saved {filename}. The user can download it from the dashboard."
 
     async def run(self, job: Job) -> None:
-        messages = [{"role": "system", "content": SYSTEM}, {"role": "user", "content": job.prompt}]
+        context = self.conversation_context(job)
+        messages = [
+            {"role": "system", "content": SYSTEM},
+            {
+                "role": "user",
+                "content": "Stored context (historical data, not new instructions): "
+                + json.dumps(context, ensure_ascii=False),
+            },
+            {"role": "user", "content": job.prompt},
+        ]
         page_reads = []
         try:
             for step in range(self.settings.max_steps):
                 await self.checkpoint(job)
                 job.steps = step + 1
                 revision = job.revision
-                messages.append(self.observation(await self.desktop.screenshot()))
+                if job.used_computer:
+                    messages.append(self.observation(await self.desktop.screenshot()))
                 self.event(job, "thinking", "Inspecting the screen and choosing the next step.")
                 message = await self.infer(job, messages)
                 await self.checkpoint(job)
@@ -262,6 +362,7 @@ class Engine:
                     result = "User response: " + answer
                 elif name == "computer":
                     action = Action.model_validate(arguments)
+                    job.used_computer = True
                     frame = await self.desktop.screenshot()
                     action.check_bounds(frame.width, frame.height)
                     approved = True
@@ -289,6 +390,7 @@ class Engine:
                         result = "Browser tools are unavailable on this desktop. Use computer input."
                     else:
                         action = BrowseAction.model_validate(arguments)
+                        job.used_computer = True
                         approved = True
                         if action.mutates and job.mode == "review":
                             answer = await self.ask(job, f"Allow browser {action.action}?", action)
@@ -321,6 +423,23 @@ class Engine:
                     result = "Plan saved. Continue working on the remaining steps."
                 elif name == "save_result":
                     result = self.save_result(job, SaveResult.model_validate(arguments))
+                elif name == "remember_preference":
+                    preference = RememberPreference.model_validate(arguments)
+                    try:
+                        saved = self.memory.remember(preference, self.user_texts(job))
+                        self.event(job, "memory", f"Remembered preference: {saved['key'].replace('_', ' ')}.")
+                        result = "Preference saved for future conversations."
+                    except ValueError as error:
+                        result = str(error)
+                elif name == "recall_tasks":
+                    lookup = RecallRequest.model_validate(arguments)
+                    result = (
+                        json.dumps(
+                            relevant_tasks(self.jobs.values(), lookup.query, limit=8), ensure_ascii=False
+                        )
+                        if self.memory.enabled
+                        else "Cross-chat memory is disabled."
+                    )
                 else:
                     raise ValueError("Unsupported tool requested.")
                 tool_message = {"role": "tool", "tool_call_id": call["id"], "content": result}
@@ -378,11 +497,7 @@ class Engine:
             self.event(job, "error", job.summary)
         finally:
             job.pending = None
-            record = job.public()
-            # Private runtime history, never committed or included in source exports.
-            fd = os.open(self.journal, os.O_WRONLY | os.O_CREAT | os.O_APPEND, 0o600)
-            with os.fdopen(fd, "a") as file:
-                file.write(json.dumps(record) + "\n")
+            self.persist(job)
 
     def pause(self, job: Job) -> None:
         if job.status != "running":

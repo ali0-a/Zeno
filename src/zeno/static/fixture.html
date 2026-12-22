@@ -1,21 +1,43 @@
 <!doctype html>
-<html lang="en"><head><meta charset="utf-8"><title>Zeno practice desk</title>
-<style>
-*{box-sizing:border-box}body{margin:0;background:#f0f4f3;font:18px Arial,sans-serif;color:#173733}
-header{padding:26px 44px;background:#fff;border-bottom:1px solid #d8e4e0;font-weight:bold;font-size:24px}
-header span{font-size:14px;float:right;font-weight:normal;color:#627b76}main{max-width:780px;margin:60px auto}
-.tag{font-size:13px;letter-spacing:2px;color:#5e8178}h1{font-size:40px;letter-spacing:-1.5px;margin:18px 0}
-p{color:#58716a;line-height:1.6}.card{padding:32px;background:white;border:1px solid #d3dfda;border-radius:18px}
-label{display:block;margin:0 0 14px;font-weight:bold}input{font:22px Arial;width:100%;padding:18px;border:2px solid #b8ccc4;border-radius:10px}
-button{font:18px Arial;background:#246b56;color:white;border:0;border-radius:10px;padding:16px 30px;margin-top:20px;cursor:pointer}
-#receipt{margin-top:22px;padding:18px;background:#e9f7ed;border-radius:10px;display:none;color:#215e40}
-.foot{font-size:13px;color:#7e918b;margin-top:30px}
-</style></head><body><header>Zeno / Practice desk <span>Isolated test · no external actions</span></header>
-<main><div class="tag">FIRST TASK</div><h1>A small task. A real result.</h1>
-<p>Type a note and save it. The receipt below will confirm exactly what was saved.</p>
-<div class="card"><label for="note">Your note</label><input id="note" autocomplete="off" placeholder="Write something here…">
-<button id="save">Save note</button><div id="receipt" role="status"></div></div>
-<div class="foot">This practice form keeps its result in this browser tab only.</div></main>
-<script>document.getElementById('save').addEventListener('click',()=>{const value=document.getElementById('note').value;
-if(!value.trim())return;const receipt=document.getElementById('receipt');receipt.textContent='Saved: '+value;
-receipt.dataset.saved=value;receipt.style.display='block';});</script></body></html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <title>Zeno practice desk</title>
+  <style>
+    * { box-sizing: border-box; }
+    body { margin: 0; background: #f1f3f5; color: #27313c; font: 18px Arial, sans-serif; }
+    header { padding: 24px 40px; background: white; border-bottom: 1px solid #dce1e7; font-size: 21px; font-weight: bold; }
+    main { max-width: 780px; margin: 60px auto; padding: 0 18px; }
+    h1 { font-size: 32px; margin: 0 0 24px; }
+    .card { padding: 30px; background: white; border: 1px solid #dce1e7; border-radius: 12px; }
+    label { display: block; margin-bottom: 12px; font-weight: bold; }
+    input { width: 100%; padding: 16px; font: 21px Arial, sans-serif; border: 2px solid #bfc8d2; border-radius: 7px; }
+    button { padding: 14px 24px; margin-top: 18px; border: 0; border-radius: 7px; font: 18px Arial, sans-serif; color: white; background: #354254; cursor: pointer; }
+    #receipt { margin-top: 22px; padding: 16px; background: #e5f4e9; color: #245237; border-radius: 7px; display: none; }
+    .foot { font-size: 13px; color: #697684; margin-top: 20px; }
+  </style>
+</head>
+<body>
+  <header>Practice desk</header>
+  <main>
+    <h1>Save a note</h1>
+    <div class="card">
+      <label for="note">Your note</label>
+      <input id="note" autocomplete="off" placeholder="Write a note…">
+      <button id="save">Save note</button>
+      <div id="receipt" role="status"></div>
+    </div>
+    <p class="foot">Saved in this browser tab only.</p>
+  </main>
+  <script>
+    document.getElementById('save').addEventListener('click', () => {
+      const value = document.getElementById('note').value;
+      if (!value.trim()) return;
+      const receipt = document.getElementById('receipt');
+      receipt.textContent = 'Saved: ' + value;
+      receipt.dataset.saved = value;
+      receipt.style.display = 'block';
+    });
+  </script>
+</body>
+</html>

@@ -14,7 +14,7 @@ from .config import Settings
 from .desktop import BrowserDesktop, DesktopError, NativeDesktop, RemoteDesktop
 from .engine import ACTIVE, Engine
 from .provider import OpenRouter
-from .schemas import Action, TaskRequest
+from .schemas import Action, Preference, TaskRequest
 
 STATIC = Path(__file__).parent / "static"
 
@@ -23,6 +23,11 @@ class Control(BaseModel):
     model_config = ConfigDict(extra="forbid")
     command: str
     answer: str = Field(default="", max_length=4000)
+
+
+class MemoryToggle(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    enabled: bool
 
 
 def create_app(settings: Settings | None = None, desktop=None, provider=None) -> FastAPI:
@@ -104,6 +109,8 @@ def create_app(settings: Settings | None = None, desktop=None, provider=None) ->
             "max_seconds": settings.max_seconds,
             "current": engine.current.public() if engine.current else None,
             "browser": browser,
+            "chats": engine.chats(),
+            "memory_enabled": engine.memory.enabled,
             "tasks": [
                 {"id": j.id, "prompt": j.prompt, "status": j.status} for j in reversed(engine.jobs.values())
             ],
@@ -185,6 +192,40 @@ def create_app(settings: Settings | None = None, desktop=None, provider=None) ->
         if not job:
             raise HTTPException(404, "Task not found.")
         return job.public()
+
+    @app.get("/api/chats/{chat_id}")
+    async def chat_detail(chat_id: str):
+        jobs = app.state.engine.chat_jobs(chat_id)
+        if not jobs:
+            raise HTTPException(404, "Conversation not found.")
+        return {"id": chat_id, "title": jobs[0].prompt[:100], "turns": [job.public() for job in jobs]}
+
+    @app.get("/api/memory")
+    async def memory():
+        return app.state.engine.memory.public()
+
+    @app.put("/api/memory")
+    async def memory_put(body: Preference):
+        store = app.state.engine.memory
+        try:
+            return store.put(body)
+        except ValueError as error:
+            raise HTTPException(422, str(error)) from None
+
+    @app.patch("/api/memory")
+    async def memory_toggle(body: MemoryToggle):
+        store = app.state.engine.memory
+        store.toggle(body.enabled)
+        return store.public()
+
+    @app.delete("/api/memory/{key}")
+    async def memory_remove(key: str):
+        store = app.state.engine.memory
+        try:
+            store.remove(key)
+        except KeyError:
+            raise HTTPException(404, "Preference not found.") from None
+        return store.public()
 
     app.mount("/static", StaticFiles(directory=STATIC), name="static")
     return app

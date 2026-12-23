@@ -94,17 +94,26 @@ class Frame:
         return "data:image/png;base64," + base64.b64encode(self.png).decode()
 
 
+class AttachmentUpload(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    name: str = Field(min_length=1, max_length=240)
+    data: str = Field(min_length=1, max_length=11_184_812)
+
+
 class TaskRequest(BaseModel):
     model_config = ConfigDict(extra="forbid")
-    prompt: str = Field(min_length=1, max_length=6000)
+    prompt: str = Field(default="", max_length=6000)
     mode: Literal["review", "autonomous"] = "review"
     chat_id: str | None = Field(default=None, pattern=r"^[a-f0-9]{32}$")
+    attachments: list[AttachmentUpload] = Field(default_factory=list, max_length=5)
 
     @model_validator(mode="after")
     def nonblank(self) -> TaskRequest:
         self.prompt = self.prompt.strip()
-        if not self.prompt:
+        if not self.prompt and not self.attachments:
             raise ValueError("Enter a task.")
+        if not self.prompt:
+            self.prompt = "Review the attached files."
         return self
 
 

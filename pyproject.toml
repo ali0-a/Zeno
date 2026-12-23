@@ -10,6 +10,7 @@ requires-python = ">=3.12"
 dependencies = [
   "fastapi>=0.168,<0.169", "uvicorn>=0.58,<0.59", "httpx>=0.29,<0.30",
   "pydantic>=2.14,<3", "pillow>=13,<14", "python-dotenv>=1.2,<2", "truststore>=0.10,<0.11",
+  "pypdf>=6,<7",
 ]
 
 [project.optional-dependencies]

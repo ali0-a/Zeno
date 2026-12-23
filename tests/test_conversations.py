@@ -6,8 +6,8 @@ from helpers import FakeDesktop, ScriptProvider, call, finished
 
 from zeno.app import create_app
 from zeno.config import Settings
-from zeno.engine import Engine
-from zeno.memory import Memory
+from zeno.engine import Engine, Job
+from zeno.memory import Memory, relevant_tasks
 from zeno.schemas import Preference, RememberPreference, TaskRequest
 
 
@@ -57,6 +57,24 @@ async def test_memory_disabled_still_keeps_same_chat(tmp_path):
     context = engine.conversation_context(second)
     assert context["same_chat"][0]["request"] == "Start conversation"
     assert "preferences" not in context and "related_past_tasks" not in context
+
+
+def test_identical_task_timestamps_keep_journal_order(tmp_path):
+    settings = Settings(data_dir=tmp_path)
+    engine = Engine(settings, FakeDesktop(), ScriptProvider())
+    first = Job(prompt="Bluebird first", mode="autonomous", status="completed", created=100)
+    second = Job(prompt="Bluebird second", mode="autonomous", status="completed", created=100)
+    followup = Job(
+        prompt="Bluebird follow-up", mode="autonomous", status="completed", created=100, chat_id=first.chat_id
+    )
+    for job in (first, second, followup):
+        engine.jobs[job.id] = job
+        engine.persist(job)
+    restored = Engine(settings, FakeDesktop(), ScriptProvider())
+    assert restored.current.id == followup.id
+    assert [chat["id"] for chat in restored.chats()] == [first.chat_id, second.chat_id]
+    assert [job.id for job in restored.chat_jobs(first.chat_id)] == [first.id, followup.id]
+    assert relevant_tasks(restored.visible_jobs(), "Bluebird")[0]["request"] == followup.prompt
 
 
 def test_memory_requires_user_evidence_and_supports_removal(tmp_path):

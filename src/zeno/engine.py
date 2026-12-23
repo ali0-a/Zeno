@@ -157,7 +157,9 @@ class Engine:
                 except (ValueError, KeyError, TypeError):
                     continue
         if self.visible_jobs():
-            self.current = max(self.visible_jobs(), key=lambda job: job.created)
+            # Windows clocks may give consecutive tasks identical timestamps.
+            # Journal insertion order breaks ties in favor of the newest task.
+            self.current = max(reversed(self.visible_jobs()), key=lambda job: job.created)
 
     def persist(self, job: Job) -> None:
         record = job.public()
@@ -178,7 +180,9 @@ class Engine:
 
     def chats(self) -> list[dict]:
         groups: dict[str, list[Job]] = {}
-        for job in sorted(self.visible_jobs(), key=lambda item: item.created):
+        ordered_jobs = sorted(self.visible_jobs(), key=lambda item: item.created)
+        order = {job.id: index for index, job in enumerate(ordered_jobs)}
+        for job in ordered_jobs:
             groups.setdefault(job.chat_id, []).append(job)
         return sorted(
             [
@@ -192,13 +196,13 @@ class Engine:
                 }
                 for chat_id, jobs in groups.items()
             ],
-            key=lambda chat: chat["updated"],
+            key=lambda chat: (chat["updated"], order[chat["latest_id"]]),
             reverse=True,
         )
 
     def deleted_chats(self) -> list[dict]:
         result = []
-        for chat_id, deleted_at in sorted(self.trash.entries.items(), key=lambda item: item[1], reverse=True):
+        for chat_id, deleted_at in reversed(sorted(self.trash.entries.items(), key=lambda item: item[1])):
             jobs = self.chat_jobs(chat_id, include_deleted=True)
             if jobs:
                 result.append(

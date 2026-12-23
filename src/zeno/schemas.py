@@ -103,7 +103,7 @@ class AttachmentUpload(BaseModel):
 class TaskRequest(BaseModel):
     model_config = ConfigDict(extra="forbid")
     prompt: str = Field(default="", max_length=6000)
-    mode: Literal["review", "autonomous"] = "review"
+    mode: Literal["review", "autonomous"] = "autonomous"
     chat_id: str | None = Field(default=None, pattern=r"^[a-f0-9]{32}$")
     attachments: list[AttachmentUpload] = Field(default_factory=list, max_length=5)
 
@@ -167,6 +167,21 @@ class SaveResult(BaseModel):
     )
     content: str = Field(min_length=1, max_length=60000)
 
+    @model_validator(mode="after")
+    def portable_filename(self) -> SaveResult:
+        stem = self.filename.split(".", 1)[0].rstrip(" ").upper()
+        reserved = {
+            "CON",
+            "PRN",
+            "AUX",
+            "NUL",
+            *(f"COM{i}" for i in range(1, 10)),
+            *(f"LPT{i}" for i in range(1, 10)),
+        }
+        if stem in reserved:
+            raise ValueError("Choose a filename that is not a Windows reserved device name.")
+        return self
+
 
 class Preference(BaseModel):
     model_config = ConfigDict(extra="forbid", str_strip_whitespace=True)
@@ -183,16 +198,19 @@ class RecallRequest(BaseModel):
     query: str = Field(min_length=1, max_length=500)
 
 
-class MacAppAction(BaseModel):
+class DesktopAppAction(BaseModel):
     model_config = ConfigDict(extra="forbid", str_strip_whitespace=True)
     action: Literal["list", "open"]
     app: str | None = Field(default=None, min_length=1, max_length=120)
 
     @model_validator(mode="after")
-    def check_app(self) -> MacAppAction:
+    def check_app(self) -> DesktopAppAction:
         if self.action == "open" and not self.app:
             raise ValueError("Choose the application name from list.")
         return self
+
+
+MacAppAction = DesktopAppAction
 
 
 class PersonalComputerRequest(BaseModel):

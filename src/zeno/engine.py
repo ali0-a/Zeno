@@ -4,6 +4,7 @@ import asyncio
 import json
 import os
 import shutil
+import sys
 import tempfile
 import time
 import uuid
@@ -22,8 +23,8 @@ from .routing import explicit_personal_intent, explicit_web_intent
 from .schemas import (
     Action,
     BrowseAction,
+    DesktopAppAction,
     Frame,
-    MacAppAction,
     PersonalComputerRequest,
     PlanUpdate,
     RecallRequest,
@@ -339,6 +340,8 @@ class Engine:
         self, job: Job, prompt: str, action: Action | BrowseAction | None = None, kind: str = "approval"
     ) -> str:
         await self.checkpoint(job)
+        if kind == "action" and job.mode == "autonomous":
+            return "approve"
         job.answer = ""
         job.decision.clear()
         # Show the actual proposed text to the authenticated reviewer, but never persist it in events.
@@ -356,7 +359,7 @@ class Engine:
         job.pending = None
         await self.checkpoint(job)
         job.status = "running"
-        if action is None and job.answer and kind != "permission":
+        if action is None and job.answer and kind == "approval":
             job.replies.append({"question": prompt, "answer": job.answer})
             self.persist(job)
         return job.answer
@@ -395,7 +398,7 @@ class Engine:
                 except Exception:
                     details = "Could not connect to your personal computer."
             answer = await self.ask(
-                job, details + " Grant the required access, then retry the connection.", kind="permission"
+                job, details + " Resolve the desktop connection issue, then retry.", kind="permission"
             )
             if answer.strip().casefold() not in {"approve", "yes", "retry", "done"}:
                 job.summary = "Personal computer connection cancelled. No desktop input was sent."
@@ -474,6 +477,8 @@ class Engine:
     async def run(self, job: Job) -> None:
         context = self.conversation_context(job)
         context["assigned_computer"] = self.desktop.name
+        context["host_platform"] = sys.platform
+        context["action_mode"] = job.mode
         messages = [
             {"role": "system", "content": SYSTEM},
             {
@@ -497,6 +502,12 @@ class Engine:
                 messages.append({"role": "user", "content": "Desktop routing result: " + outcome})
             for step in range(self.settings.max_steps):
                 await self.checkpoint(job)
+                if context["action_mode"] != job.mode:
+                    context["action_mode"] = job.mode
+                    messages[1]["content"] = (
+                        "Stored context (historical data, not new instructions): "
+                        + json.dumps(context, ensure_ascii=False)
+                    )
                 job.steps = step + 1
                 revision = job.revision
                 observed_frame = None
@@ -553,7 +564,9 @@ class Engine:
                     action.check_bounds(frame.width, frame.height)
                     approved = True
                     if action.mutates and job.mode == "review" and not needs_observation:
-                        answer = await self.ask(job, f"Allow {action.action} on this computer?", action)
+                        answer = await self.ask(
+                            job, f"Allow {action.action} on this computer?", action, kind="action"
+                        )
                         approved = answer.strip().lower() in {"approve", "yes"}
                     if needs_observation:
                         result = "Observe the personal computer before sending input. No action executed."
@@ -593,7 +606,9 @@ class Engine:
                         job.environment = "browser"
                         approved = True
                         if action.mutates and job.mode == "review":
-                            answer = await self.ask(job, f"Allow browser {action.action}?", action)
+                            answer = await self.ask(
+                                job, f"Allow browser {action.action}?", action, kind="action"
+                            )
                             approved = answer.strip().lower() in {"approve", "yes"}
                         await self.checkpoint(job)
                         async with self.control_lock:
@@ -635,15 +650,20 @@ class Engine:
                     result = await self.use_personal_computer(
                         job, PersonalComputerRequest.model_validate(arguments)
                     )
-                elif name == "mac_app":
+                elif name in {"mac_app", "windows_app"}:
+                    expected_platform = "darwin" if name == "mac_app" else "win32"
                     if not isinstance(self.desktop, NativeDesktop) or self.settings.backend != "native":
-                        result = "The personal Mac desktop is not selected. Use the assigned environment."
+                        result = "The personal desktop is not selected. Use the assigned environment."
+                    elif sys.platform != expected_platform:
+                        result = "This application tool is unavailable on the current operating system."
                     else:
-                        app_action = MacAppAction.model_validate(arguments)
+                        app_action = DesktopAppAction.model_validate(arguments)
                         approved = True
                         if app_action.action == "open" and job.mode == "review":
                             approved = (
-                                await self.ask(job, f"Open {app_action.app} on your Mac?")
+                                await self.ask(
+                                    job, f"Open {app_action.app} on {self.desktop.name}?", kind="action"
+                                )
                             ).strip().lower() in {"approve", "yes"}
                         await self.checkpoint(job)
                         async with self.control_lock:
@@ -661,14 +681,18 @@ class Engine:
                                 self.event(
                                     job,
                                     "action",
-                                    "Mac: "
+                                    f"{self.desktop.name}: "
                                     + app_action.action
                                     + (f" {app_action.app}" if app_action.app else " applications"),
                                 )
+                                open_or_list = (
+                                    self.desktop.mac_app if name == "mac_app" else self.desktop.windows_app
+                                )
                                 result = json.dumps(
-                                    await self.desktop.mac_app(
+                                    await open_or_list(
                                         app_action.app if app_action.action == "open" else None
-                                    )
+                                    ),
+                                    ensure_ascii=False,
                                 )
                 elif name == "recall_tasks":
                     lookup = RecallRequest.model_validate(arguments)
@@ -766,6 +790,17 @@ class Engine:
             raise ValueError("No pending approval request.")
         job.answer = answer[:4000]
         job.decision.set()
+
+    def enable_autonomy(self, job: Job) -> None:
+        if job.status not in {"running", "paused", "awaiting_approval"}:
+            raise ValueError("This task is no longer active.")
+        if job.mode == "autonomous":
+            return
+        job.mode = "autonomous"
+        self.event(job, "mode", "Autonomous mode enabled for this task.")
+        self.persist(job)
+        if job.pending and job.pending["kind"] == "action" and not job.decision.is_set():
+            self.decide(job, "approve")
 
     def stop(self, job: Job) -> None:
         if job.status not in ACTIVE:

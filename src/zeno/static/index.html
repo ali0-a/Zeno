@@ -51,7 +51,7 @@
               <strong id="approval-heading">Approval needed</strong><p id="approval-question"></p>
               <pre id="approval-action"></pre><label class="sr-only" for="reply">Reply to Zeno</label>
               <input id="reply" placeholder="Optional reply…">
-              <div class="approval-buttons"><button id="deny" class="button secondary">Decline</button><button id="approve" class="button primary">Approve / send</button></div>
+              <div class="approval-buttons"><button id="continue-autonomous" class="button secondary hidden">Continue autonomously</button><button id="deny" class="button secondary">Decline</button><button id="approve" class="button primary">Approve / send</button></div>
             </div>
             <form id="task-form" class="composer">
               <div id="attachment-list" class="attachment-list" aria-live="polite"></div>
@@ -60,13 +60,13 @@
               <input id="file-input" class="sr-only" type="file" multiple accept="image/*,.pdf,.docx,.pptx,.xlsx,.txt,.md,.csv,.tsv,.json,.xml,.log,.py,.js,.html,.css" tabindex="-1">
               <div class="composer-bottom">
                 <button id="attach" class="composer-icon" type="button" title="Add photos and files" aria-label="Add photos and files"><svg aria-hidden="true" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"><path d="M12 5v14M5 12h14"/></svg></button>
-                <select id="mode" aria-label="Action approval mode" aria-describedby="mode-help"><option value="review">Review each action</option><option value="autonomous">Autonomous</option></select>
+                <select id="mode" aria-label="Action approval mode" aria-describedby="mode-help"><option value="autonomous" selected>Autonomous</option><option value="review">Review each action</option></select>
                 <span class="composer-status" id="status">Ready</span>
                 <button id="dictate" class="composer-icon" type="button" title="Dictate message" aria-label="Dictate message" aria-pressed="false"><svg aria-hidden="true" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><rect x="9" y="3" width="6" height="12" rx="3"/><path d="M5 11v1a7 7 0 0 0 14 0v-1M12 19v3"/></svg></button>
                 <button id="chat-stop" class="button stop hidden" type="button" aria-label="Stop task">■ Stop</button>
                 <button id="send" class="send" type="submit" aria-label="Send message">↑</button>
               </div>
-              <p class="mode-help" id="mode-help">Approve each input.</p>
+              <p class="mode-help" id="mode-help">Routine actions run automatically.</p>
             </form>
           </div>
         </section>

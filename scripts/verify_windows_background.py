@@ -1,4 +1,4 @@
-"""Exercise real Windows window capture and UI Automation against a temporary WinForms app."""
+"""Exercise real Windows window capture and UI Automation against a temporary WPF app."""
 
 from __future__ import annotations
 
@@ -15,40 +15,50 @@ from zeno.windows_background import WindowsBackgroundDesktop
 
 FIXTURE = """
 $ErrorActionPreference = "Stop"
-Add-Type -AssemblyName System.Windows.Forms
-$form = New-Object System.Windows.Forms.Form
-$form.Text = "Zeno Windows background fixture"
-$form.StartPosition = "Manual"
-$form.Location = [System.Drawing.Point]::new(120, 130)
-$form.ClientSize = [System.Drawing.Size]::new(460, 240)
-$input = New-Object System.Windows.Forms.TextBox
-$input.Location = [System.Drawing.Point]::new(25, 48)
-$input.Width = 370
+Add-Type -AssemblyName PresentationFramework
+$form = [Windows.Window]::new()
+$form.Title = "Zeno Windows background fixture"
+$form.WindowStartupLocation = "Manual"
+$form.Left = 120
+$form.Top = 130
+$form.Width = 460
+$form.Height = 240
+$form.ShowActivated = $false
+$panel = [Windows.Controls.StackPanel]::new()
+$panel.Margin = [Windows.Thickness]::new(20)
+$input = [Windows.Controls.TextBox]::new()
+$input.Width = 360
 $input.Text = "old text"
-$form.Controls.Add($input)
-$button = New-Object System.Windows.Forms.Button
-$button.Text = "Record"
-$button.Location = [System.Drawing.Point]::new(25, 98)
-$form.Controls.Add($button)
+$panel.Children.Add($input) | Out-Null
+$button = [Windows.Controls.Button]::new()
+$button.Content = "Record"
+$button.Margin = [Windows.Thickness]::new(0, 18, 0, 0)
+$button.Width = 100
+$panel.Children.Add($button) | Out-Null
+$form.Content = $panel
 $button.Add_Click({
     [IO.File]::WriteAllText((Join-Path $PSScriptRoot "result.txt"), $input.Text)
 })
-$foreground = New-Object System.Windows.Forms.Form
-$foreground.Text = "Zeno foreground fixture"
-$foreground.StartPosition = "Manual"
-$foreground.Location = [System.Drawing.Point]::new(108, 118)
-$foreground.ClientSize = [System.Drawing.Size]::new(500, 260)
-$foreground.Show()
+$foreground = [Windows.Window]::new()
+$foreground.Title = "Zeno foreground fixture"
+$foreground.WindowStartupLocation = "Manual"
+$foreground.Left = 108
+$foreground.Top = 118
+$foreground.Width = 500
+$foreground.Height = 270
+$foreground.Add_ContentRendered({
+    $inputPoint = $input.PointToScreen([Windows.Point]::new(8, 8))
+    $buttonPoint = $button.PointToScreen([Windows.Point]::new(10, 10))
+    $helper = [Windows.Interop.WindowInteropHelper]::new($foreground)
+    $positions = @{ input = @([int]$inputPoint.X, [int]$inputPoint.Y);
+        button = @([int]$buttonPoint.X, [int]$buttonPoint.Y); foreground = $helper.Handle.ToInt64() }
+    $temporary = Join-Path $PSScriptRoot "ready.tmp"
+    [IO.File]::WriteAllText($temporary, ($positions | ConvertTo-Json -Compress))
+    [IO.File]::Move($temporary, (Join-Path $PSScriptRoot "ready.json"))
+})
 $form.Show()
-$foreground.Activate()
-$inputPoint = $input.PointToScreen([System.Drawing.Point]::new(8, 8))
-$buttonPoint = $button.PointToScreen([System.Drawing.Point]::new(10, 10))
-$positions = @{ input = @($inputPoint.X, $inputPoint.Y); button = @($buttonPoint.X, $buttonPoint.Y);
-    foreground = $foreground.Handle.ToInt64() }
-$temporary = Join-Path $PSScriptRoot "ready.tmp"
-[IO.File]::WriteAllText($temporary, ($positions | ConvertTo-Json -Compress))
-[IO.File]::Move($temporary, (Join-Path $PSScriptRoot "ready.json"))
-[System.Windows.Forms.Application]::Run($foreground)
+$app = [Windows.Application]::new()
+$app.Run($foreground) | Out-Null
 """
 
 
@@ -57,7 +67,7 @@ async def wait_for_file(path: Path, fixture: subprocess.Popen) -> str:
         if path.is_file() and (value := path.read_text(encoding="utf-8-sig")):
             return value
         if fixture.poll() is not None:
-            raise RuntimeError(f"WinForms fixture exited with status {fixture.returncode}.")
+            raise RuntimeError(f"WPF fixture exited with status {fixture.returncode}.")
         await asyncio.sleep(0.1)
     raise RuntimeError(f"Timed out waiting for {path.name}.")
 
@@ -95,7 +105,12 @@ async def main():
                         y=(y - top) * frame.height // (bottom - top),
                     )
                 )
-                assert (desktop.gui.GetCursorPos(), desktop.gui.GetForegroundWindow()) == physical_state
+                assert desktop.gui.GetCursorPos() == physical_state[0], (
+                    f"Physical cursor moved during {position} click."
+                )
+                assert desktop.gui.GetForegroundWindow() == physical_state[1], (
+                    f"Focus changed during {position} click."
+                )
 
             try:
                 await desktop.execute(Action(action="type", text="no target"))

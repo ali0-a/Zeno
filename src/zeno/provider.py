@@ -50,6 +50,7 @@ Only that app window is captured. Use the window's local screenshot coordinates 
 The purple cursor leaves the host pointer free. Clicks and text entry use app accessibility controls.
 On Windows, use CTRL+A to replace text in a selected field. Otherwise typing appends to its current value.
 Ask the user before opening an app if they require continuous foreground focus and the app is closed.
+On Windows, some apps can bring their own window forward when an accessibility control is invoked.
 After selecting an editable control, background typing can work without a visible active caret.
 Verify the content in the next window screenshot, not by whether the window has foreground focus.
 If a shortcut or input is unsupported, try other accessible controls, or tell the user what is blocked.

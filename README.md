@@ -134,8 +134,8 @@ Open the private dashboard link in Chrome. Browser tasks run in an isolated Chro
 requests such as "Open Notepad", "Open Chrome", or "Organize my Downloads folder" select the Windows
 desktop automatically. Personal tasks default to background control. Zeno captures the selected window,
 uses Windows UI Automation to operate its supported controls, and displays a purple cursor in the
-Computer panel. Keep the window open and restored while you use another app. App launches may take
-foreground focus, so open the window first when you need uninterrupted focus in your current app.
+Computer panel. Keep the window open and restored while you use another app. Some Windows controls
+and app launches can bring the target to the foreground.
 
 Ask to use your physical mouse for a particular task, or set `ZENO_WINDOWS_CONTROL=physical` to
 change the default. Physical control supports Windows-key shortcuts and targets the primary display.

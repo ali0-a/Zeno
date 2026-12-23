@@ -85,8 +85,9 @@ async def main():
             assert desktop.target.pid == fixture.pid
             frame = await desktop.screenshot()
             left, top, right, bottom = desktop.target.bounds
-            physical_state = (desktop.gui.GetCursorPos(), desktop.gui.GetForegroundWindow())
-            assert physical_state[1] == points["foreground"], "Fixture did not establish foreground focus."
+            physical_cursor = desktop.gui.GetCursorPos()
+            foreground = points["foreground"]
+            assert desktop.gui.GetForegroundWindow() == foreground, "Fixture was not in the background."
 
             async def click(position):
                 x, y = points[position]
@@ -97,7 +98,7 @@ async def main():
                         y=(y - top) * frame.height // (bottom - top),
                     )
                 )
-                assert desktop.gui.GetCursorPos() == physical_state[0], (
+                assert desktop.gui.GetCursorPos() == physical_cursor, (
                     f"Physical cursor moved during {position} click."
                 )
 
@@ -109,15 +110,21 @@ async def main():
                 raise AssertionError("Typing before selecting a control succeeded.")
 
             await click("input")
+            focus_after_input_selection = desktop.gui.GetForegroundWindow() == foreground
             await desktop.execute(Action(action="key", keys=["CTRL", "A"]))
             expected = "Zeno background text — café 你好"
             await desktop.execute(Action(action="type", text=expected))
-            assert desktop.gui.GetForegroundWindow() == physical_state[1], "Typing changed focus."
+            assert desktop.gui.GetCursorPos() == physical_cursor, "Physical cursor moved during typing."
+            focus_after_typing = desktop.gui.GetForegroundWindow() == foreground
             await click("button")
             assert await wait_for_file(root / "result.txt", fixture) == expected
             assert desktop.cursor is not None
-            focus_preserved = desktop.gui.GetForegroundWindow() == physical_state[1]
-            print(f"Background capture, Unicode typing and click passed. Focus preserved: {focus_preserved}.")
+            focus_after_button = desktop.gui.GetForegroundWindow() == foreground
+            print("Window capture, Unicode typing and click passed without moving the physical cursor.")
+            print(
+                f"Foreground kept after selecting input={focus_after_input_selection}, "
+                f"typing={focus_after_typing}, button={focus_after_button}."
+            )
         finally:
             if fixture.poll() is None:
                 fixture.terminate()

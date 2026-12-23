@@ -52,13 +52,13 @@ machine-wide execution policy:
 py -3 -m venv .venv
 .venv\Scripts\python.exe -m pip install -e ".[browser,native]"
 .venv\Scripts\python.exe -m playwright install chromium
-Copy-Item .env.example .env.local
+if (-not (Test-Path .env.local)) { Copy-Item .env.example .env.local }
 # Edit .env.local locally before continuing.
 .venv\Scripts\python.exe -m zeno --backend browser --allow-native --port 8765
 ```
 
 Open Chrome to use the dashboard, including the microphone button for dictation and attachment uploads.
-For an independent virtual cursor on Windows, configure a private Linux worker from the `cloud-agent`
+For a dedicated virtual desktop, configure a private Linux worker from the `cloud-agent`
 branch with `ZENO_DEFAULT_COMPUTER=dedicated`, `ZENO_WORKER_URL` and `ZENO_WORKER_TOKEN_FILE`.
 Autonomous mode is the default. Select **Review each action** to confirm inputs manually.
 Ask "Use the open Notepad window on my Windows PC and type a short note" to try background control.

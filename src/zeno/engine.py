@@ -13,6 +13,7 @@ from pathlib import Path
 
 from pydantic import ValidationError
 
+from .attachments import MAX_FILES, attachment_content, save_attachments
 from .config import Settings
 from .desktop import BrowserDesktop, Desktop, DesktopError, NativeDesktop
 from .memory import Memory, relevant_tasks
@@ -62,6 +63,7 @@ class Job:
     revision: int = 0
     plan: dict | None = None
     artifacts: list[dict] = field(default_factory=list)
+    attachments: list[dict] = field(default_factory=list)
     chat_id: str = ""
     replies: list[dict] = field(default_factory=list)
     used_computer: bool = False
@@ -86,6 +88,7 @@ class Job:
                 "created",
                 "plan",
                 "artifacts",
+                "attachments",
                 "chat_id",
                 "replies",
                 "used_computer",
@@ -141,6 +144,7 @@ class Engine:
                         created=record["created"],
                         plan=record.get("plan"),
                         artifacts=record.get("artifacts", []),
+                        attachments=record.get("attachments", []),
                         chat_id=chat_id,
                         replies=record.get("replies", []),
                         used_computer=record.get(
@@ -278,6 +282,7 @@ class Engine:
                 "replies": item.replies,
                 "result": item.summary[:3500],
                 "files": [file["name"] for file in item.artifacts],
+                "attachments": [file["name"] for file in item.attachments],
             }
             for item in previous[-12:]
         ]
@@ -304,6 +309,9 @@ class Engine:
             if request.chat_id and not self.chat_jobs(request.chat_id):
                 raise ValueError("This conversation does not exist.")
             job = Job(prompt=request.prompt, mode=request.mode, chat_id=request.chat_id or "")
+            job.attachments = await asyncio.to_thread(
+                save_attachments, self.attachment_dir(job), request.attachments
+            )
             job.resume.set()
             job.deadline = time.monotonic() + self.settings.max_seconds
             self.jobs[job.id] = self.current = job
@@ -430,6 +438,22 @@ class Engine:
     def artifact_dir(self, job: Job) -> Path:
         return self.settings.data_dir / "artifacts" / job.id
 
+    def attachment_dir(self, job: Job) -> Path:
+        return self.artifact_dir(job) / "attachments"
+
+    def attached_messages(self, job: Job) -> list[dict]:
+        parts = attachment_content(self.attachment_dir(job), job.attachments)
+        remaining = MAX_FILES - len(job.attachments)
+        for previous in reversed(self.chat_jobs(job.chat_id)):
+            if previous.id == job.id or remaining <= 0:
+                continue
+            files = previous.attachments[-remaining:]
+            parts.extend(attachment_content(self.attachment_dir(previous), files))
+            remaining -= len(files)
+        if not parts:
+            return []
+        return [{"role": "user", "content": parts}]
+
     def add_artifact(self, job: Job, filename: str) -> None:
         path = self.artifact_dir(job) / filename
         job.artifacts.append({"name": filename, "size": path.stat().st_size})
@@ -461,6 +485,7 @@ class Engine:
         ]
         page_reads = []
         try:
+            messages.extend(self.attached_messages(job))
             if self.auto_route and explicit_personal_intent(job.prompt):
                 outcome = await self.use_personal_computer(
                     job,
@@ -686,7 +711,13 @@ class Engine:
                     )
                 await self.checkpoint(job)
                 # Limit image context, preserving all text/tool IDs and the latest three screenshots.
-                images = [item for item in messages if isinstance(item.get("content"), list)]
+                images = [
+                    item
+                    for item in messages
+                    if isinstance(item.get("content"), list)
+                    and item["content"]
+                    and item["content"][0].get("text", "").startswith("Current screenshot:")
+                ]
                 for item in images[:-3]:
                     item["content"] = [part for part in item["content"] if part.get("type") != "image_url"]
             raise LimitReached

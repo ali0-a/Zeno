@@ -16,6 +16,7 @@ class Settings:
     model: str = MODEL
     backend: str = "browser"
     allow_native: bool = False
+    prefer_dedicated: bool = False
     data_dir: Path = Path("data")
     worker_url: str = "http://127.0.0.1:8001"
     worker_token: str = field(default="", repr=False)
@@ -40,6 +41,7 @@ class Settings:
             api_key=key,
             model=values.get("ZENO_MODEL") or MODEL,
             backend=values.get("ZENO_BACKEND") or "browser",
+            prefer_dedicated=values.get("ZENO_DEFAULT_COMPUTER") == "dedicated",
             data_dir=Path(values.get("ZENO_DATA_DIR") or "data"),
             worker_url=values.get("ZENO_WORKER_URL") or "http://127.0.0.1:8001",
             worker_token=token,

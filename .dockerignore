@@ -3,6 +3,7 @@
 .env.*
 .worker-token
 .zeno-secrets
+.zeno-vm
 data
 .venv
 __pycache__

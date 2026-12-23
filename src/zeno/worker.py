@@ -41,7 +41,11 @@ def create_worker(token: str, desktop=None):
 
     @app.get("/screen")
     async def screen():
-        return Response((await desktop.screenshot()).png, media_type="image/png")
+        frame = await desktop.screenshot()
+        headers = {}
+        if desktop.cursor is not None:
+            headers["X-Zeno-Cursor-X"], headers["X-Zeno-Cursor-Y"] = map(str, desktop.cursor)
+        return Response(frame.png, media_type="image/png", headers=headers)
 
     @app.post("/action")
     async def action(body: Action):

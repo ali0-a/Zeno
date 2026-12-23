@@ -14,7 +14,7 @@ from pydantic import BaseModel, ConfigDict, Field
 from starlette.middleware.trustedhost import TrustedHostMiddleware
 
 from .config import Settings
-from .desktop import BrowserDesktop, DesktopError, NativeDesktop, RemoteDesktop
+from .desktop import BrowserDesktop, DesktopError, NativeDesktop, RemoteDesktop, preview_with_cursor
 from .engine import ACTIVE, Engine
 from .provider import OpenRouter
 from .schemas import Action, Preference, TaskRequest
@@ -35,7 +35,7 @@ class MemoryToggle(BaseModel):
 
 class DesktopTarget(BaseModel):
     model_config = ConfigDict(extra="forbid")
-    backend: Literal["browser", "native"]
+    backend: Literal["browser", "native", "remote"]
 
 
 def create_app(settings: Settings | None = None, desktop=None, provider=None) -> FastAPI:
@@ -44,13 +44,18 @@ def create_app(settings: Settings | None = None, desktop=None, provider=None) ->
 
     async def activate_backend(backend: str):
         nonlocal desktop
-        if not settings.allow_native or settings.backend == "remote":
+        if not settings.allow_native:
             raise DesktopError("Personal computer control is not enabled on this server.")
         if settings.backend == backend:
             return desktop
         candidate = desktop_cache.get(backend)
         if candidate is None:
-            candidate = BrowserDesktop(settings.data_dir) if backend == "browser" else NativeDesktop()
+            if backend == "browser":
+                candidate = BrowserDesktop(settings.data_dir)
+            elif backend == "native":
+                candidate = NativeDesktop()
+            else:
+                candidate = RemoteDesktop(settings.worker_url, settings.worker_token)
         try:
             if backend == "native" and sys.platform == "darwin":
                 permissions = await asyncio.to_thread(NativeDesktop.mac_permissions, True)
@@ -76,8 +81,11 @@ def create_app(settings: Settings | None = None, desktop=None, provider=None) ->
     async def lifespan(app):
         nonlocal desktop, provider
         cleanup = None
+        app.state.dedicated_unavailable = False
         provider = provider or OpenRouter(settings)
         if desktop is None:
+            if settings.prefer_dedicated and settings.backend == "browser":
+                settings.backend = "remote"
             if settings.backend == "browser":
                 desktop = BrowserDesktop(settings.data_dir)
             elif settings.backend == "native":
@@ -87,7 +95,16 @@ def create_app(settings: Settings | None = None, desktop=None, provider=None) ->
             else:
                 raise ValueError("ZENO_BACKEND must be browser, remote or native.")
         try:
-            await desktop.start()
+            try:
+                await desktop.start()
+            except DesktopError:
+                if not (settings.prefer_dedicated and settings.allow_native and settings.backend == "remote"):
+                    raise
+                await desktop.close()
+                settings.backend = "browser"
+                desktop = BrowserDesktop(settings.data_dir)
+                await desktop.start()
+                app.state.dedicated_unavailable = True
             desktop_cache[settings.backend] = desktop
             app.state.engine = Engine(settings, desktop, provider, desktop_selector=activate_backend)
 
@@ -165,6 +182,8 @@ def create_app(settings: Settings | None = None, desktop=None, provider=None) ->
             "name": "Zeno",
             "model": settings.model,
             "backend": settings.backend,
+            "default_backend": engine.default_backend,
+            "dedicated_unavailable": app.state.dedicated_unavailable,
             "allow_native": settings.allow_native,
             "platform": sys.platform,
             "computer": desktop.name,
@@ -187,12 +206,14 @@ def create_app(settings: Settings | None = None, desktop=None, provider=None) ->
             frame = await desktop.screenshot()
         except Exception:
             raise HTTPException(503, "Desktop screenshot unavailable.") from None
+        if isinstance(desktop, (BrowserDesktop, RemoteDesktop)):
+            return Response(preview_with_cursor(frame, desktop.cursor), media_type="image/png")
         return Response(frame.png, media_type="image/png")
 
     @app.post("/api/desktop")
     async def switch_desktop(body: DesktopTarget):
         nonlocal desktop
-        if not settings.allow_native or settings.backend == "remote":
+        if not settings.allow_native:
             raise HTTPException(403, "This dashboard was not launched with personal desktop control enabled.")
         engine = app.state.engine
         async with engine.start_lock, engine.control_lock:
@@ -255,6 +276,10 @@ def create_app(settings: Settings | None = None, desktop=None, provider=None) ->
         async with engine.start_lock, engine.control_lock:
             if engine.current and engine.current.status in ACTIVE:
                 raise HTTPException(409, "Stop the active task first.")
+            if engine.default_backend != "browser":
+                raise HTTPException(
+                    409, "The practice form is available when browser preview is the default."
+                )
             if engine.auto_route and settings.backend != "browser":
                 engine.desktop = await activate_backend("browser")
             if not isinstance(desktop, BrowserDesktop):

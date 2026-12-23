@@ -102,7 +102,11 @@ class Engine:
     def __init__(self, settings: Settings, desktop: Desktop, provider, desktop_selector=None):
         self.settings, self.desktop, self.provider = settings, desktop, provider
         self.desktop_selector = desktop_selector
-        self.auto_route = bool(settings.allow_native and settings.backend == "browser" and desktop_selector)
+        self.default_backend = settings.backend
+        self.prefer_dedicated = self.default_backend == "remote" or settings.prefer_dedicated
+        self.auto_route = bool(
+            settings.allow_native and self.default_backend in {"browser", "remote"} and desktop_selector
+        )
         self.jobs: dict[str, Job] = {}
         self.current: Job | None = None
         self.runner: asyncio.Task | None = None
@@ -306,9 +310,9 @@ class Engine:
         async with self.start_lock:
             if self.runner and not self.runner.done():
                 raise ValueError("A task is already active. Stop it before starting another.")
-            if self.auto_route and self.settings.backend != "browser":
+            if self.auto_route and self.settings.backend != self.default_backend:
                 async with self.control_lock:
-                    self.desktop = await self.desktop_selector("browser")
+                    self.desktop = await self.desktop_selector(self.default_backend)
             if self.desktop.unavailable:
                 raise ValueError("Restart the desktop after the uncertain action result.")
             if request.chat_id and not self.chat_jobs(request.chat_id):
@@ -378,8 +382,10 @@ class Engine:
         quote = " ".join(request.evidence.casefold().split())
         if not any(quote in " ".join(text.casefold().split()) for text in self.user_texts(job)):
             return "Personal computer selection requires evidence from the current user's own words."
-        if explicit_web_intent(job.prompt):
-            return "This is a general web task. Use the isolated browser."
+        if explicit_web_intent(job.prompt, prefer_dedicated=self.prefer_dedicated):
+            return "This is a general web task. Use your assigned independent computer."
+        if self.prefer_dedicated and not explicit_personal_intent(job.prompt, prefer_dedicated=True):
+            return "Use your dedicated virtual desktop unless the user requests their device or local files."
         self.event(job, "routing", "Connecting to your personal computer.")
         while True:
             await self.checkpoint(job)
@@ -482,6 +488,8 @@ class Engine:
         context = self.conversation_context(job)
         context["assigned_computer"] = self.desktop.name
         context["host_platform"] = sys.platform
+        context["default_computer"] = self.default_backend
+        context["prefer_independent_computer"] = self.prefer_dedicated
         context["action_mode"] = job.mode
         messages = [
             {"role": "system", "content": SYSTEM},
@@ -495,7 +503,9 @@ class Engine:
         page_reads = []
         try:
             messages.extend(self.attached_messages(job))
-            if self.auto_route and explicit_personal_intent(job.prompt):
+            if self.auto_route and explicit_personal_intent(
+                job.prompt, prefer_dedicated=self.prefer_dedicated
+            ):
                 outcome = await self.use_personal_computer(
                     job,
                     PersonalComputerRequest(

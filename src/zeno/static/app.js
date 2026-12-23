@@ -428,11 +428,18 @@ function render() {
   $("chat-stop").disabled = current?.status === "stopping";
   $("prompt").placeholder = selectedChat ? "Reply to Zeno…" : "Ask Zeno…";
   $("practice").disabled = busy;
-  $("practice").classList.toggle("hidden", state.backend !== "browser" && !state.allow_native);
+  $("practice").classList.toggle("hidden", (state.default_backend || state.backend) !== "browser");
   $("pause").disabled = !current || !["running", "paused"].includes(current.status);
   $("pause").textContent = current?.status === "paused" ? "▶ Resume" : "Ⅱ Pause";
   $("stop").disabled = !busy || current.status === "stopping";
-  $("view-label").textContent = state.backend === "browser" ? "Browser preview" : state.computer;
+  $("view-label").textContent = state.backend === "browser" ? "Browser preview · independent cursor" :
+    state.backend === "remote" ? "Zeno’s computer · independent cursor" : state.computer;
+  $("computer-toggle").querySelector("span").textContent = state.backend === "remote" ? "Zeno’s computer" :
+    state.backend === "native" ? state.computer : "Computer";
+  if (state.dedicated_unavailable && !render.dedicatedNotice) {
+    render.dedicatedNotice = true;
+    toast("Zeno’s virtual desktop is offline. The isolated browser is available.");
+  }
   $("steps").textContent = `${current?.steps || 0} / ${state.max_steps} steps`;
   $("browser-status").classList.toggle("hidden", !state.browser);
   if (state.browser) {

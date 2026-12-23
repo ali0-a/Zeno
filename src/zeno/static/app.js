@@ -608,14 +608,66 @@ $("prompt").addEventListener("keydown", event => {
 });
 $("prompt").addEventListener("input", updateComposer);
 $("attach").addEventListener("click", () => $("file-input").click());
-$("start-file").addEventListener("click", () => $("file-input").click());
-document.querySelectorAll("[data-draft]").forEach(button => button.addEventListener("click", () => {
+const taskSuggestions = {
+  research: [
+    ["Compare note-taking apps", "Compare three note-taking apps for a small team. Cover offline use, collaboration, and pricing, with links to your sources."],
+    ["Catch up on AI news", "Find three notable AI stories from the past week. Summarize each and link to its original source."],
+    ["Find free coding courses", "Find three free Python courses for a complete beginner. Compare lesson length, exercises, and projects."],
+    ["Explore train options", "Compare ways to travel from London to Edinburgh by train. Explain approximate journey times and where to book."],
+    ["Compare small-team calendars", "Compare three shared calendar tools for a five-person team. Include scheduling, reminders, and free plan limits."],
+    ["Find public-domain images", "Find three public-domain image collections for a presentation on space exploration. Link to each collection and summarize reuse rules."],
+    ["Research a keyboard upgrade", "Compare three quiet wireless keyboards suitable for a shared office. Include layout, device compatibility, and sources."],
+    ["Find a local-first writing app", "Find three writing apps with offline editing and plain-text export. Compare how each handles backups and sync."],
+  ],
+  task: [
+    ["Draft a meeting agenda", "Draft a 30-minute project kickoff agenda with a goal, discussion points, decisions, and next steps."],
+    ["Plan a weekend in Lisbon", "Make a two-day Lisbon itinerary with a walkable route, indoor alternatives, and a short list of things to book ahead."],
+    ["Build a study schedule", "Make a seven-day study plan for learning spreadsheet basics in 30 minutes a day. Include a practice exercise for each day."],
+    ["Write a project brief", "Draft a one-page brief for launching a small community newsletter. Include its audience, goals, first issue, timeline, and success measures."],
+    ["Plan a backup routine", "Draft a simple checklist for backing up a personal computer. Include what to save, how often, and how to test a restore."],
+    ["Create a note on my computer", "Use a text editor on my computer to create a short meeting notes template. Leave it open for me to review."],
+    ["Make a packing checklist", "Make a carry-on packing checklist for a four-day work trip. Group it by clothing, electronics, and essentials."],
+    ["Draft a follow-up email", "Draft a concise follow-up email after a project kickoff. Include placeholders for decisions, owners, and deadlines."],
+  ],
+  file: [
+    ["Summarize a PDF", "Summarize the attached PDF in five bullets and cite the page numbers for key claims."],
+    ["Extract meeting actions", "Extract action items from the attached meeting notes. List owners and deadlines when stated."],
+    ["Review a spreadsheet", "Review the attached spreadsheet for missing values, duplicates, and unusual entries. Summarize your findings."],
+    ["Explain a screenshot", "Describe the attached screenshot and walk me through the controls or information it shows."],
+    ["Proofread a document", "Proofread the attached document for clarity and grammar. Group your edits by section and preserve the original tone."],
+    ["Turn research into slides", "Turn the attached research into a six-slide outline with a title, supporting points, and sources for each slide."],
+    ["Organize notes into a plan", "Turn the attached notes into a project plan with milestones, open questions, and next steps."],
+    ["Extract details from an image", "Pull out the dates, times, and locations visible in the attached image. Flag any text you cannot read confidently."],
+  ],
+};
+const starterButtons = document.querySelectorAll("[data-starter]");
+let suggestionTimer;
+
+function refreshTaskSuggestions() {
+  starterButtons.forEach(button => {
+    const options = taskSuggestions[button.dataset.starter].filter(([, prompt]) => prompt !== button.dataset.prompt);
+    const [label, prompt] = options[Math.floor(Math.random() * options.length)];
+    button.firstElementChild.textContent = label;
+    button.dataset.prompt = prompt;
+  });
+  clearInterval(suggestionTimer);
+  suggestionTimer = setInterval(() => {
+    if (!document.hidden && !$("task-starters").classList.contains("hidden") && !$("prompt").value.trim()
+        && !pendingFiles.length && !$("starter-grid").matches(":hover, :focus-within")) {
+      refreshTaskSuggestions();
+    }
+  }, 15000);
+}
+
+starterButtons.forEach(button => button.addEventListener("click", () => {
   const prompt = $("prompt");
-  if (!prompt.value.trim()) prompt.value = button.dataset.draft;
+  if (!prompt.value.trim()) prompt.value = button.dataset.prompt;
   prompt.focus();
   prompt.setSelectionRange(prompt.value.length, prompt.value.length);
   updateComposer();
+  if (button.dataset.starter === "file" && !pendingFiles.length) $("file-input").click();
 }));
+refreshTaskSuggestions();
 $("file-input").addEventListener("change", event => {
   addFiles(event.target.files);
   event.target.value = "";
@@ -645,6 +697,7 @@ $("chat-search").addEventListener("input", () => { if (state) renderHistory(); }
 function newChat() {
   clearDraft();
   selectChat(null);
+  refreshTaskSuggestions();
   $("prompt").focus();
 }
 $("new-task").addEventListener("click", newChat);

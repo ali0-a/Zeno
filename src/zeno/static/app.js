@@ -6,6 +6,7 @@ const names = {running:"Working", paused:"Paused", awaiting_approval:"Your input
 const themeButtons = document.querySelectorAll("[data-theme-choice]");
 function applyTheme(theme) {
   document.documentElement.dataset.theme = theme;
+  document.querySelector('meta[name="theme-color"]').content = theme === "dark" ? "#000000" : "#f8f7f2";
   themeButtons.forEach(button => button.setAttribute("aria-pressed", String(button.dataset.themeChoice === theme)));
 }
 themeButtons.forEach(button => button.addEventListener("click", () => {
@@ -490,7 +491,7 @@ function render() {
     $("browser-url").title = state.browser.url || "";
   }
   $("screen-wrap").classList.toggle("manual", canManual());
-  document.querySelectorAll(".manual-key, #manual-form button, #manual-text").forEach(el => el.disabled = !canManual());
+  document.querySelectorAll(".manual-key, .manual-scroll, #manual-form button, #manual-text").forEach(el => el.disabled = !canManual());
   $("approval").classList.toggle("hidden", !sameChat || !current?.pending);
   if (sameChat && current?.pending) {
     const permission = current.pending.kind === "permission";
@@ -528,6 +529,7 @@ async function downloadAttachment(taskId, file) {
   } catch (error) { toast(error.message); }
 }
 async function refreshState() {
+  if (document.hidden) return;
   if (!token || stateBusy) { if (!token) $("connect").classList.remove("hidden"); return; }
   stateBusy = true;
   try {
@@ -549,7 +551,7 @@ async function refreshState() {
   } finally { stateBusy = false; }
 }
 async function refreshScreen() {
-  if (!drawerOpen || !token || screenBusy || !$("connect").classList.contains("hidden")) return;
+  if (document.hidden || !drawerOpen || !token || screenBusy || !$("connect").classList.contains("hidden")) return;
   screenBusy = true;
   try {
     const blob = await (await api("/api/screen")).blob();
@@ -775,6 +777,12 @@ $("screen").addEventListener("click", event => {
   if (x >= 0 && y >= 0 && x < image.naturalWidth && y < image.naturalHeight) manual({action:"click", x, y});
 });
 document.querySelectorAll(".manual-key").forEach(button => button.addEventListener("click", () => manual({action:"key", keys:button.dataset.keys.split(",")})));
+document.querySelectorAll(".manual-scroll").forEach(button => button.addEventListener("click", () => {
+  const screen = $("screen");
+  if (!canManual() || !screen.naturalWidth || !screen.naturalHeight) return;
+  manual({action:"scroll", direction:button.dataset.direction,
+    x:Math.floor(screen.naturalWidth / 2), y:Math.floor(screen.naturalHeight / 2)});
+}));
 $("manual-form").addEventListener("submit", event => {
   event.preventDefault();
   const value = $("manual-text").value;
@@ -820,6 +828,55 @@ $("memory-form").addEventListener("submit", async event => {
     $("memory-form").reset();
     renderMemory(await (await api("/api/memory")).json());
   } catch (error) { toast(error.message); }
+});
+
+const viewport = window.visualViewport;
+function fitMobileViewport() {
+  if (compactSidebar.matches && viewport?.scale === 1) {
+    document.documentElement.style.setProperty("--app-height", `${Math.round(viewport.height)}px`);
+  } else {
+    document.documentElement.style.removeProperty("--app-height");
+  }
+}
+viewport?.addEventListener("resize", fitMobileViewport);
+compactSidebar.addEventListener("change", fitMobileViewport);
+fitMobileViewport();
+
+if (window.isSecureContext && "serviceWorker" in navigator) {
+  navigator.serviceWorker.register("/service-worker.js").catch(() => {});
+  const inStandalone = matchMedia("(display-mode: standalone)").matches || navigator.standalone === true;
+  if (!inStandalone) {
+    const install = $("install-app");
+    const appleMobile = /iPhone|iPad|iPod/.test(navigator.userAgent)
+      || (navigator.platform === "MacIntel" && navigator.maxTouchPoints > 1);
+    let installPrompt;
+    if (appleMobile) install.classList.remove("hidden");
+    window.addEventListener("beforeinstallprompt", event => {
+      event.preventDefault();
+      installPrompt = event;
+      install.classList.remove("hidden");
+    });
+    window.addEventListener("appinstalled", () => install.classList.add("hidden"));
+    install.addEventListener("click", async () => {
+      closeMobileSidebar();
+      if (!installPrompt) {
+        toast("In Safari, open Share → Add to Home Screen and turn on Open as Web App.");
+        return;
+      }
+      const prompt = installPrompt;
+      installPrompt = null;
+      install.classList.add("hidden");
+      try { await prompt.prompt(); }
+      catch { toast("Open the browser menu and choose Install app or Add to Home screen."); }
+    });
+  }
+}
+
+document.addEventListener("visibilitychange", () => {
+  if (!document.hidden) {
+    refreshState();
+    refreshScreen();
+  }
 });
 refreshState();
 setInterval(refreshState, 1000);

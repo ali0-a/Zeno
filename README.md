@@ -16,6 +16,7 @@ Zeno uses **Claude Haiku 5.5 through OpenRouter** (`anthropic/claude-haiku-5.5`)
 - A separate virtual desktop option with its own cursor, keyboard, applications, and files.
 - Mac and Windows application-window background control with a separate cursor in the Computer panel.
 - Searchable, collapsible chat sidebar, light and dark themes, file attachments, and voice dictation.
+- An installable phone dashboard for iPhone and Android with live Computer preview and touch controls.
 - An owned browser preview for development; a worker interface for a dedicated Linux desktop.
 - Native macOS and Windows controllers with app discovery, Unicode typing, automatic desktop selection,
   and screenshot-aligned mouse coordinates.
@@ -75,6 +76,36 @@ private destinations on the local preview. Use a dedicated VM for stronger isola
 The dedicated Linux and Windows desktops use mouse and keyboard input and the shared planning and
 report-writing tools. The structured browser tools are available in Chromium preview mode.
 Set `ZENO_MAX_STEPS` (1–200) and `ZENO_MAX_SECONDS` (30–3600) in `.env.local` to adjust task limits.
+
+## Use Zeno from iPhone or Android
+
+The phone runs the dashboard. The agent and its browser or desktop keep running on the computer that
+hosts Zeno. You can send tasks, attach files, check chats, watch the Computer panel, and pause or stop a task.
+
+Connect your phone and the Zeno host to the same private network. With
+[Tailscale Serve](https://tailscale.com/docs/features/tailscale-serve), sign in to Tailscale on both devices
+and run this command on the Zeno host. Use the port printed by your Zeno launcher if it differs from `8765`.
+
+```sh
+tailscale serve --bg http://127.0.0.1:8765
+```
+
+Take the hostname from the private HTTPS address Serve prints, for example `my-mac.my-network.ts.net`.
+Set `ZENO_DASHBOARD_HOST=my-mac.my-network.ts.net` in the host's `.env.local` file and restart Zeno.
+This allows that exact hostname while the dashboard still listens on loopback. Use Serve on your private
+network for this dashboard. It contains your chats and grants access to the host's computer controls.
+
+1. Open the private HTTPS address on your phone while connected to the same private network.
+2. On [iPhone](https://support.apple.com/guide/iphone/open-as-web-app-iphea86e5236/ios), use Safari's Share
+   menu, choose **Add to Home Screen**, and enable **Open as Web App** if offered. On
+   [Android](https://support.google.com/chrome/answer/9658361?co=GENIE.Platform%3DAndroid), use Chrome's
+   **Add to Home screen** or **Install app** option.
+3. Launch Zeno from your home screen and enter the dashboard session code if prompted. It's the part
+   after `#token=` in the private link from the Zeno host. Install the app from the plain HTTPS address
+   so the home-screen shortcut contains no session code.
+
+In the Computer panel, tap the preview to click and use the scroll buttons for touch input. Pause an active
+task before taking over. Zeno keeps working on its host when you put the phone app in the background.
 
 ## Control your Mac
 

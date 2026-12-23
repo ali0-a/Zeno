@@ -100,6 +100,7 @@ a { color: inherit; text-decoration: none; }
 .brand-mark { display: inline-grid; place-items: center; width: 28px; height: 28px; border-radius: 8px 8px 8px 2px; color: var(--accent-on); background: var(--accent); font: bold italic 23px/1 Georgia, serif; }
 .topbar .computer-toggle { display: flex; align-items: center; gap: 6px; min-height: 34px; background: transparent; }
 .button.sidebar-toggle { display: grid; place-items: center; width: 40px; height: 38px; padding: 0; flex: none; background: var(--surface); border-radius: 9px; }
+.topbar .sidebar-toggle { position: relative; inset-inline-start: -10px; }
 .topbar svg { width: 16px; height: 16px; flex: none; }
 .sidebar-toggle svg, .topbar .sidebar-toggle svg { width: 19px; height: 19px; }
 .theme-switch { display: flex; padding: 2px; gap: 2px; border: 1px solid var(--border); border-radius: 8px; }
@@ -285,6 +286,7 @@ input::placeholder, textarea::placeholder { color: var(--muted); }
 @media (max-width: 600px) {
   .topbar { min-height: 57px; padding: 8px 12px; gap: 6px; }
   .topbar-title, .topbar-actions { gap: 5px; }
+  .topbar .sidebar-toggle { inset-inline-start: -4px; }
   .topbar-title strong { padding-left: 6px; }
   .topbar .computer-toggle { justify-content: center; width: 34px; padding: 0; }
   .topbar .computer-toggle span { display: none; }

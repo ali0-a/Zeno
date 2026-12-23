@@ -50,17 +50,27 @@ function renderSidebar() {
   }
 
   const toggle = $("sidebar-toggle");
-  const label = open ? "Hide sidebar" : "Show sidebar";
+  toggle.classList.toggle("hidden", open);
   toggle.setAttribute("aria-expanded", String(open));
-  toggle.setAttribute("aria-label", label);
-  toggle.title = label;
+  const close = $("sidebar-close");
+  const label = modal ? "Close sidebar" : "Collapse sidebar";
+  close.setAttribute("aria-label", label);
+  close.title = label;
+}
+
+function setSidebarOpen(open) {
+  if (compactSidebar.matches) {
+    mobileSidebarOpen = open;
+  } else {
+    desktopSidebarOpen = open;
+    localStorage.setItem("zeno_sidebar_collapsed", String(!open));
+  }
+  renderSidebar();
+  $(open ? "sidebar-close" : "sidebar-toggle").focus();
 }
 
 function closeMobileSidebar() {
-  if (!mobileSidebarOpen) return;
-  mobileSidebarOpen = false;
-  renderSidebar();
-  $("sidebar-toggle").focus();
+  if (compactSidebar.matches && mobileSidebarOpen) setSidebarOpen(false);
 }
 
 function updateComposer() {
@@ -652,18 +662,8 @@ $("trash-open").addEventListener("click", () => {
   $("conversation").scrollTop = 0;
 });
 $("active-task").addEventListener("click", () => selectChat(state.current.chat_id));
-$("sidebar-toggle").addEventListener("click", () => {
-  if (compactSidebar.matches) {
-    mobileSidebarOpen = true;
-    renderSidebar();
-    $("sidebar-close").focus();
-  } else {
-    desktopSidebarOpen = !desktopSidebarOpen;
-    localStorage.setItem("zeno_sidebar_collapsed", String(!desktopSidebarOpen));
-    renderSidebar();
-  }
-});
-$("sidebar-close").addEventListener("click", closeMobileSidebar);
+$("sidebar-toggle").addEventListener("click", () => setSidebarOpen(true));
+$("sidebar-close").addEventListener("click", () => setSidebarOpen(false));
 $("sidebar-scrim").addEventListener("click", closeMobileSidebar);
 document.addEventListener("keydown", event => {
   if (event.key === "Escape" && mobileSidebarOpen) {
@@ -672,10 +672,13 @@ document.addEventListener("keydown", event => {
   }
 });
 compactSidebar.addEventListener("change", () => {
-  const hadFocus = $("sidebar").contains(document.activeElement);
+  const sidebar = $("sidebar");
+  const toggle = $("sidebar-toggle");
+  const focused = document.activeElement;
   mobileSidebarOpen = false;
   renderSidebar();
-  if (hadFocus && $("sidebar").hidden) $("sidebar-toggle").focus();
+  if (sidebar.hidden && sidebar.contains(focused)) toggle.focus();
+  else if (!sidebar.hidden && focused === toggle) $("sidebar-close").focus();
 });
 renderSidebar();
 $("computer-toggle").addEventListener("click", () => setDrawer(!drawerOpen));

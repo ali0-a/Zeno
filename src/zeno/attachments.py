@@ -146,7 +146,9 @@ def save_attachments(directory: Path, uploads) -> list[dict]:
         for metadata, raw, content in prepared:
             for suffix, value in [(".original", raw), (".context", content)]:
                 path = directory / (metadata["id"] + suffix)
-                descriptor = os.open(path, os.O_CREAT | os.O_EXCL | os.O_WRONLY, 0o600)
+                descriptor = os.open(
+                    path, os.O_CREAT | os.O_EXCL | os.O_WRONLY | getattr(os, "O_BINARY", 0), 0o600
+                )
                 with os.fdopen(descriptor, "wb") as file:
                     file.write(value)
     except OSError:

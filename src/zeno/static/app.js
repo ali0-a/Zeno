@@ -126,7 +126,9 @@ function dictate() {
   const SpeechRecognition = window.SpeechRecognition || window.webkitSpeechRecognition;
   if (!SpeechRecognition) {
     $("prompt").focus();
-    toast("Dictation is unavailable in this browser. Open Zeno in Chrome or use your keyboard’s dictation shortcut.");
+    const fallback = state?.platform === "win32" ? "Press Windows+H to use Windows voice typing." :
+      "Use your keyboard’s dictation shortcut.";
+    toast("Dictation is unavailable in this browser. " + fallback);
     return;
   }
   const current = new SpeechRecognition();
@@ -444,7 +446,8 @@ function render() {
   $("approval").classList.toggle("hidden", !sameChat || !current?.pending);
   if (sameChat && current?.pending) {
     const permission = current.pending.kind === "permission";
-    $("approval-heading").textContent = permission ? "Mac access needed" : "Approval needed";
+    $("continue-autonomous").classList.toggle("hidden", current.mode !== "review" || current.pending.kind !== "action");
+    $("approval-heading").textContent = permission ? "Computer access needed" : "Approval needed";
     $("approve").textContent = permission ? "Retry connection" : "Approve / send";
     $("deny").textContent = permission ? "Cancel task" : "Decline";
     $("reply").classList.toggle("hidden", permission);
@@ -632,12 +635,20 @@ $("practice").addEventListener("click", async () => {
 });
 async function control(command, answer = "") {
   if (!state?.current) return;
-  try { await post(`/api/tasks/${state.current.id}/control`, {command, answer}); await refreshState(); }
+  try {
+    await post(`/api/tasks/${state.current.id}/control`, {command, answer});
+    if (command === "autonomous") {
+      $("mode").value = "autonomous";
+      $("mode-help").textContent = "Routine actions run automatically.";
+    }
+    await refreshState();
+  }
   catch (error) { toast(error.message); }
 }
 $("pause").addEventListener("click", () => control(state.current.status === "paused" ? "resume" : "pause"));
 $("stop").addEventListener("click", () => control("stop"));
 $("chat-stop").addEventListener("click", () => control("stop"));
+$("continue-autonomous").addEventListener("click", () => control("autonomous"));
 $("approve").addEventListener("click", () => control("answer", $("reply").value.trim() || "approve"));
 $("deny").addEventListener("click", () => control("answer", "deny"));
 async function manual(action) {

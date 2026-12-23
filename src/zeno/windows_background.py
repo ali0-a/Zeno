@@ -88,12 +88,15 @@ class WindowsBackgroundDesktop(NativeDesktop):
 
     def _app_name(self, pid: int, title: str) -> str:
         try:
-            with self.api.OpenProcess(0x1000, False, pid) as handle:  # Query limited process information.
+            handle = self.api.OpenProcess(0x1000, False, pid)  # Query limited process information.
+            try:
                 size = windows.DWORD(1024)
                 path_buffer = ctypes.create_unicode_buffer(size.value)
                 if not self.query_image(int(handle), 0, path_buffer, ctypes.byref(size)):
                     return title
                 path = Path(path_buffer.value)
+            finally:
+                handle.Close()
             return path.stem if path.stem.casefold() != "applicationframehost" else title
         except self.window_errors:
             return title

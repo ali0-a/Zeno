@@ -13,6 +13,7 @@ Zeno uses **Claude Haiku 5.5 through OpenRouter** (`anthropic/claude-haiku-5.5`)
 - Task plans, progress notes, and downloadable Markdown, text and CSV results.
 - Separate conversations with persisted follow-ups, completed task history, and editable preference memory.
 - A chat-first dashboard with the computer panel appearing when the agent uses its computer tools.
+- Searchable, collapsible chat sidebar, light and dark themes, file attachments, and voice dictation.
 - An owned browser preview for development; a worker interface for a dedicated Linux desktop.
 - A native Mac and Windows controller, enabled only with an explicit launch flag.
 
@@ -92,6 +93,11 @@ share the same chats and memory. The `local-agent` branch provides launchers for
 ## Control and data
 
 Start a new chat to keep distinct tasks separate, or reply in an existing chat to continue its context.
+Use the plus button to attach up to five files (8 MB each, 20 MB total), or drag files into the composer
+and paste images directly. Zeno reads common images, text-based PDFs, Word, Excel, PowerPoint and text
+documents. Uploaded files remain in their conversation and are included in the relevant model context.
+The microphone button uses your browser's speech recognition to enter editable text. Open the dashboard
+in a browser with speech recognition support and allow microphone access when prompted.
 The agent uses recent messages from that chat and can recall related completed tasks across chats.
 It can remember expressed preferences, such as report style and file format, from the user's own messages.
 Open **Memory** to add, change, remove, or disable preferences and cross-chat recall. Memory is stored
@@ -113,7 +119,7 @@ screenshot, discarding a plan made before takeover. Stop blocks future input and
 model request; an input already admitted may finish first. Remote input is never automatically retried
 after a lost acknowledgement, and the connection is blocked until restarted.
 
-Screenshots and task context go through OpenRouter to the selected model provider. The API key stays
+Screenshots, uploaded document text, uploaded images and task context go through OpenRouter to the selected model provider. The API key stays
 in the agent process. The cloud desktop worker receives only its own control token. Runtime history
 is stored in `data/tasks.jsonl` with typed action text redacted; prompts and final answers can still
 contain private information. Runtime data, API keys and browser downloads are excluded from Git.

@@ -275,6 +275,24 @@ def create_app(settings: Settings | None = None, desktop=None, provider=None) ->
             raise HTTPException(404, "File not found.")
         return FileResponse(path, filename=filename, media_type="application/octet-stream")
 
+    @app.get("/api/tasks/{task_id}/attachments/{attachment_id}")
+    async def attachment(task_id: str, attachment_id: str, preview: bool = False):
+        engine = app.state.engine
+        job = engine.jobs.get(task_id)
+        if not job or job.chat_id in engine.trash.entries:
+            raise HTTPException(404, "Attachment not found.")
+        metadata = next((item for item in job.attachments if item["id"] == attachment_id), None)
+        if not metadata:
+            raise HTTPException(404, "Attachment not found.")
+        if preview and metadata["kind"] != "image":
+            raise HTTPException(404, "Image preview not found.")
+        path = engine.attachment_dir(job) / (attachment_id + (".context" if preview else ".original"))
+        if not path.is_file() or path.is_symlink():
+            raise HTTPException(404, "Attachment not found.")
+        if preview:
+            return FileResponse(path, media_type="image/jpeg")
+        return FileResponse(path, filename=metadata["name"], media_type="application/octet-stream")
+
     @app.get("/api/tasks/{task_id}")
     async def task_detail(task_id: str):
         engine = app.state.engine

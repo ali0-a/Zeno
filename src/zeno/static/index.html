@@ -10,20 +10,26 @@
 <body>
   <div class="app-shell">
     <aside id="sidebar" class="sidebar" aria-label="Chats">
-      <a href="/" class="brand" aria-label="Zeno home"><span class="brand-mark">z</span>Zeno</a>
-      <button id="new-task" class="new-task"><span aria-hidden="true">＋</span> New chat</button>
-      <div class="nav-label">Chats</div>
+      <div class="sidebar-header">
+        <button id="home" class="brand" aria-label="Zeno home"><span class="brand-mark">z</span>Zeno</button>
+        <button id="sidebar-close" class="flat-icon" aria-label="Collapse sidebar" title="Collapse sidebar">
+          <svg aria-hidden="true" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7"><rect x="3" y="4" width="18" height="16" rx="3"/><path d="M9 4v16"/></svg>
+        </button>
+      </div>
+      <button id="new-task" class="new-task"><svg aria-hidden="true" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7"><path d="M12 5H6a3 3 0 0 0-3 3v10a3 3 0 0 0 3 3h10a3 3 0 0 0 3-3v-6M15 4l5 5M9 15l1-4L19 2l3 3-9 9z" stroke-linecap="round" stroke-linejoin="round"/></svg> New chat</button>
+      <label class="sidebar-search"><svg aria-hidden="true" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><circle cx="10.5" cy="10.5" r="6.5"/><path d="m16 16 4 4" stroke-linecap="round"/></svg><input id="chat-search" placeholder="Search chats" aria-label="Search chats" type="search"></label>
+      <div class="nav-label">Your chats</div>
       <div id="history" class="history"><p>No chats yet</p></div>
       <button id="trash-open" class="memory-nav trash-nav"><span aria-hidden="true">⌫</span> Recently deleted <span id="trash-count" class="memory-indicator">0</span></button>
       <button id="memory-open" class="memory-nav"><span aria-hidden="true">◇</span> Memory <span id="memory-indicator" class="memory-indicator">On</span></button>
     </aside>
     <main class="main">
       <header class="topbar">
-        <div class="topbar-title"><button id="mobile-menu" class="button secondary mobile-menu" aria-label="Show chats">☰</button><strong id="chat-title">New chat</strong></div>
+        <div class="topbar-title"><button id="mobile-menu" class="flat-icon mobile-menu" aria-label="Show chats" title="Show chats"><svg aria-hidden="true" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7"><rect x="3" y="4" width="18" height="16" rx="3"/><path d="M9 4v16"/></svg></button><strong id="chat-title">Zeno</strong></div>
         <div class="topbar-actions">
           <button id="active-task" class="button secondary hidden">Task running ↗</button>
           <div class="model-pill"><span class="live-dot"></span><span id="model-label">Claude Haiku 5.5</span></div>
-          <button id="computer-toggle" class="button secondary" aria-expanded="false" aria-controls="computer-panel">◫ Computer</button>
+          <button id="computer-toggle" class="button secondary computer-toggle" aria-expanded="false" aria-controls="computer-panel"><svg aria-hidden="true" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7"><rect x="3" y="4" width="18" height="13" rx="2"/><path d="M12 17v4m-4 0h8" stroke-linecap="round"/></svg><span>Computer</span></button>
           <div class="theme-switch" role="group" aria-label="Color theme">
             <button type="button" data-theme-choice="light" aria-pressed="true"><span aria-hidden="true">☀</span> Light</button>
             <button type="button" data-theme-choice="dark" aria-pressed="false"><span aria-hidden="true">☾</span> Dark</button>
@@ -33,7 +39,7 @@
       <div id="workspace" class="workspace-grid chat-workspace">
         <section class="task-panel" aria-label="Chat conversation">
           <div class="conversation" id="conversation">
-            <div class="welcome" id="welcome"><span class="welcome-symbol" aria-hidden="true">✳</span><h1>What should Zeno do?</h1><button class="suggestion" id="practice">Try a practice task <span aria-hidden="true">↗</span></button></div>
+            <div class="welcome" id="welcome"><h1>What can Zeno help with?</h1><button class="suggestion" id="practice">Try a practice task <span aria-hidden="true">↗</span></button></div>
             <div id="messages" class="messages" aria-live="polite"></div>
             <section id="trash-view" class="trash-view hidden" aria-label="Recently deleted chats">
               <h1>Recently deleted</h1><p>Chats are permanently deleted after 14 days.</p>
@@ -48,11 +54,15 @@
               <div class="approval-buttons"><button id="deny" class="button secondary">Decline</button><button id="approve" class="button primary">Approve / send</button></div>
             </div>
             <form id="task-form" class="composer">
+              <div id="attachment-list" class="attachment-list" aria-live="polite"></div>
               <label class="sr-only" for="prompt">Message Zeno</label>
-              <textarea id="prompt" placeholder="Ask Zeno…" rows="3" maxlength="6000" required></textarea>
+              <textarea id="prompt" placeholder="Ask Zeno…" rows="1" maxlength="6000"></textarea>
+              <input id="file-input" class="sr-only" type="file" multiple accept="image/*,.pdf,.docx,.pptx,.xlsx,.txt,.md,.csv,.tsv,.json,.xml,.log,.py,.js,.html,.css" tabindex="-1">
               <div class="composer-bottom">
+                <button id="attach" class="composer-icon" type="button" title="Add photos and files" aria-label="Add photos and files"><svg aria-hidden="true" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"><path d="M12 5v14M5 12h14"/></svg></button>
                 <select id="mode" aria-label="Action approval mode" aria-describedby="mode-help"><option value="review">Review each action</option><option value="autonomous">Autonomous</option></select>
                 <span class="composer-status" id="status">Ready</span>
+                <button id="dictate" class="composer-icon" type="button" title="Dictate message" aria-label="Dictate message" aria-pressed="false"><svg aria-hidden="true" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><rect x="9" y="3" width="6" height="12" rx="3"/><path d="M5 11v1a7 7 0 0 0 14 0v-1M12 19v3"/></svg></button>
                 <button id="chat-stop" class="button stop hidden" type="button" aria-label="Stop task">■ Stop</button>
                 <button id="send" class="send" type="submit" aria-label="Send message">↑</button>
               </div>

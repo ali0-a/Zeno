@@ -34,6 +34,132 @@ let view = "chat", renderedTrash = "";
 let selectionVersion = 0, pendingKey = "", renderedThread = "", renderedHistory = "", renderedActivity = "";
 const computerSeen = new Set();
 const submittedJobs = new Set();
+let pendingFiles = [], sending = false, recognition = null, listening = false;
+const maxFileSize = 8 * 1024 * 1024;
+const maxTotalSize = 20 * 1024 * 1024;
+
+function updateComposer() {
+  const prompt = $("prompt");
+  prompt.style.height = "auto";
+  prompt.style.height = Math.min(prompt.scrollHeight, 176) + "px";
+  $("send").disabled = sending || Boolean(state?.current && active.has(state.current.status))
+    || (!prompt.value.trim() && !pendingFiles.length);
+}
+function renderAttachments() {
+  $("attachment-list").replaceChildren();
+  for (const entry of pendingFiles) {
+    const chip = node("div", undefined, "attachment-chip");
+    if (entry.preview) {
+      const image = node("img");
+      image.src = entry.preview;
+      image.alt = "";
+      chip.append(image);
+    } else {
+      chip.append(node("span", entry.file.name.split(".").pop().slice(0, 5).toUpperCase(), "file-type"));
+    }
+    const label = node("span", entry.file.name, "attachment-name");
+    label.title = entry.file.name;
+    const remove = node("button", "×", "attachment-remove");
+    remove.type = "button";
+    remove.setAttribute("aria-label", "Remove " + entry.file.name);
+    remove.addEventListener("click", () => {
+      if (entry.preview) URL.revokeObjectURL(entry.preview);
+      pendingFiles = pendingFiles.filter(item => item !== entry);
+      renderAttachments();
+    });
+    chip.append(label, remove);
+    $("attachment-list").append(chip);
+  }
+  updateComposer();
+}
+function addFiles(files) {
+  if (sending) return;
+  for (const file of files) {
+    if (!file.size || file.size > maxFileSize) {
+      toast(file.name + " must be nonempty and no larger than 8 MB.");
+      continue;
+    }
+    if (pendingFiles.length >= 5 || pendingFiles.reduce((total, entry) => total + entry.file.size, 0) + file.size > maxTotalSize) {
+      toast("Attach up to 5 files, totaling 20 MB.");
+      break;
+    }
+    const preview = file.type.startsWith("image/") ? URL.createObjectURL(file) : null;
+    pendingFiles.push({file, preview});
+  }
+  renderAttachments();
+}
+function clearDraft() {
+  stopDictation();
+  $("prompt").value = "";
+  for (const entry of pendingFiles) if (entry.preview) URL.revokeObjectURL(entry.preview);
+  pendingFiles = [];
+  renderAttachments();
+}
+function readUpload(file) {
+  return new Promise((resolve, reject) => {
+    const reader = new FileReader();
+    reader.onload = () => resolve({name:file.name, data:String(reader.result).split(",")[1]});
+    reader.onerror = () => reject(new Error("Could not read " + file.name));
+    reader.readAsDataURL(file);
+  });
+}
+function setListening(value) {
+  listening = value;
+  $("dictate").classList.toggle("listening", value);
+  $("dictate").setAttribute("aria-pressed", String(value));
+  $("dictate").title = value ? "Stop dictation" : "Dictate message";
+  $("dictate").setAttribute("aria-label", $("dictate").title);
+}
+function stopDictation() {
+  const current = recognition;
+  recognition = null;
+  if (current) {
+    try { current.abort(); } catch {}
+  }
+  setListening(false);
+}
+function dictate() {
+  if (listening && recognition) {
+    recognition.stop();
+    return;
+  }
+  const SpeechRecognition = window.SpeechRecognition || window.webkitSpeechRecognition;
+  if (!SpeechRecognition) {
+    $("prompt").focus();
+    toast("Dictation is unavailable in this browser. Open Zeno in Chrome or use your keyboard’s dictation shortcut.");
+    return;
+  }
+  const current = new SpeechRecognition();
+  recognition = current;
+  const initial = $("prompt").value.trimEnd();
+  current.lang = navigator.language || "en-US";
+  current.interimResults = true;
+  current.continuous = true;
+  current.onstart = () => { if (recognition === current) setListening(true); };
+  current.onresult = event => {
+    if (recognition !== current) return;
+    const words = Array.from(event.results, result => result[0].transcript).join(" ");
+    $("prompt").value = (initial + (initial ? " " : "") + words).slice(0, 6000);
+    updateComposer();
+  };
+  current.onerror = event => {
+    if (recognition !== current) return;
+    if (event.error !== "aborted") {
+      toast(event.error === "not-allowed" ? "Allow microphone access to dictate." :
+        "Dictation could not connect. Try Chrome or your keyboard’s dictation shortcut.");
+    }
+    stopDictation();
+  };
+  current.onend = () => {
+    if (recognition === current) {
+      recognition = null;
+      setListening(false);
+      $("prompt").focus();
+    }
+  };
+  try { current.start(); setListening(true); }
+  catch { stopDictation(); toast("Could not start dictation."); }
+}
 
 function toast(message) {
   $("toast").textContent = message;
@@ -90,6 +216,7 @@ function mergeCurrent() {
   }
 }
 async function selectChat(chatId) {
+  if (selectedChat !== chatId || view !== "chat") clearDraft();
   const version = ++selectionVersion;
   view = "chat";
   selectedChat = chatId;
@@ -115,12 +242,15 @@ async function selectChat(chatId) {
   } catch (error) { toast(error.message); }
 }
 function renderHistory() {
-  const key = JSON.stringify([state.chats, selectedChat, view]);
+  const query = $("chat-search").value.toLowerCase().trim();
+  const key = JSON.stringify([state.chats, selectedChat, view, query]);
   if (key === renderedHistory) return;
   renderedHistory = key;
   $("history").replaceChildren();
   if (!state.chats?.length) $("history").append(node("p", "No chats yet"));
-  for (const chat of state.chats || []) {
+  const chats = (state.chats || []).filter(chat => chat.title.toLowerCase().includes(query));
+  if (query && !chats.length) $("history").append(node("p", "No matching chats"));
+  for (const chat of chats) {
     const row = node("div", undefined, "chat-row");
     row.classList.toggle("selected-chat", selectedChat === chat.id);
     const button = node("button", undefined, "chat-link");
@@ -201,6 +331,33 @@ function renderThread() {
   $("messages").replaceChildren();
   for (const turn of turns) {
     const wrapper = node("article", undefined, "chat-turn");
+    if (turn.attachments?.length) {
+      const files = node("div", undefined, "sent-attachments");
+      for (const file of turn.attachments) {
+        const button = node("button", undefined, "sent-attachment");
+        button.type = "button";
+        if (file.kind === "image") {
+          const image = node("img", undefined, "sent-image");
+          image.alt = "";
+          button.append(image);
+          api(`/api/tasks/${turn.id}/attachments/${file.id}?preview=true`)
+            .then(response => response.blob())
+            .then(blob => {
+              if (!image.isConnected) return;
+              const url = URL.createObjectURL(blob);
+              image.onload = image.onerror = () => URL.revokeObjectURL(url);
+              image.src = url;
+            }).catch(() => {});
+        } else {
+          button.append(node("span", "▤", "file-type"));
+        }
+        button.append(node("span", file.name, "attachment-name"));
+        button.title = file.name;
+        button.addEventListener("click", () => downloadAttachment(turn.id, file));
+        files.append(button);
+      }
+      wrapper.append(files);
+    }
     wrapper.append(node("div", turn.prompt, "task-prompt"));
     for (const reply of turn.replies || []) {
       const response = node("div", undefined, "chat-reply");
@@ -263,7 +420,8 @@ function render() {
   $("memory-indicator").textContent = state.memory_enabled ? "On" : "Off";
   $("active-task").classList.toggle("hidden", !busy || sameChat);
   $("status").textContent = busy ? (sameChat ? names[current.status] : "Another chat is running") : "Ready";
-  $("send").disabled = busy;
+  document.querySelector(".task-panel").classList.toggle("empty-chat", view === "chat" && !selectedChat && !turns.length);
+  updateComposer();
   $("chat-stop").classList.toggle("hidden", !busy || !sameChat);
   $("chat-stop").disabled = current?.status === "stopping";
   $("prompt").placeholder = selectedChat ? "Reply to Zeno…" : "Ask Zeno…";
@@ -306,6 +464,15 @@ async function downloadArtifact(taskId, filename) {
     const url = URL.createObjectURL(await response.blob());
     const link = document.createElement("a");
     link.href = url; link.download = filename; link.click();
+    setTimeout(() => URL.revokeObjectURL(url), 1000);
+  } catch (error) { toast(error.message); }
+}
+async function downloadAttachment(taskId, file) {
+  try {
+    const response = await api(`/api/tasks/${taskId}/attachments/${file.id}`);
+    const url = URL.createObjectURL(await response.blob());
+    const link = document.createElement("a");
+    link.href = url; link.download = file.name; link.click();
     setTimeout(() => URL.revokeObjectURL(url), 1000);
   } catch (error) { toast(error.message); }
 }
@@ -353,30 +520,78 @@ $("connect-form").addEventListener("submit", async event => {
 });
 $("task-form").addEventListener("submit", async event => {
   event.preventDefault();
-  $("send").disabled = true;
+  if (sending || (!pendingFiles.length && !$("prompt").value.trim())) return;
+  stopDictation();
+  sending = true;
+  updateComposer();
+  const chatId = selectedChat, version = selectionVersion;
+  const prompt = $("prompt").value, mode = $("mode").value;
+  const files = pendingFiles.map(entry => entry.file);
   try {
-    const job = await post("/api/tasks", {prompt:$("prompt").value, mode:$("mode").value, chat_id:selectedChat});
+    const attachments = await Promise.all(files.map(readUpload));
+    const job = await post("/api/tasks", {prompt, mode, chat_id:chatId, attachments});
     submittedJobs.add(job.id);
-    ++selectionVersion;
-    setDrawer(false);
-    if (selectedChat !== job.chat_id) turns = [];
-    selectedChat = job.chat_id;
-    sessionStorage.setItem("zeno_chat", selectedChat);
-    if (!turns.some(turn => turn.id === job.id)) turns.push(job);
     state.current = job;
-    $("prompt").value = "";
+    if (version === selectionVersion) {
+      ++selectionVersion;
+      setDrawer(false);
+      if (selectedChat !== job.chat_id) turns = [];
+      selectedChat = job.chat_id;
+      sessionStorage.setItem("zeno_chat", selectedChat);
+      if (!turns.some(turn => turn.id === job.id)) turns.push(job);
+      clearDraft();
+    }
     render();
     await refreshState();
   } catch (error) { toast(error.message); render(); }
+  finally { sending = false; updateComposer(); }
 });
 $("mode").addEventListener("change", () => {
   $("mode-help").textContent = $("mode").value === "review" ? "Approve each input." : "Actions run without individual approval.";
 });
 $("prompt").addEventListener("keydown", event => {
-  if (event.key === "Enter" && (event.metaKey || event.ctrlKey)) $("task-form").requestSubmit();
+  if (event.key === "Enter" && !event.shiftKey && !event.isComposing) {
+    event.preventDefault();
+    if (!$("send").disabled) $("task-form").requestSubmit();
+  }
 });
-$("new-task").addEventListener("click", () => { selectChat(null); $("prompt").value = ""; $("prompt").focus(); });
+$("prompt").addEventListener("input", updateComposer);
+$("attach").addEventListener("click", () => $("file-input").click());
+$("file-input").addEventListener("change", event => {
+  addFiles(event.target.files);
+  event.target.value = "";
+});
+$("prompt").addEventListener("paste", event => {
+  if (event.clipboardData.files.length) {
+    event.preventDefault();
+    addFiles(event.clipboardData.files);
+  }
+});
+$("task-form").addEventListener("dragover", event => {
+  if (event.dataTransfer.types.includes("Files")) {
+    event.preventDefault();
+    $("task-form").classList.add("dragging");
+  }
+});
+$("task-form").addEventListener("dragleave", event => {
+  if (!$("task-form").contains(event.relatedTarget)) $("task-form").classList.remove("dragging");
+});
+$("task-form").addEventListener("drop", event => {
+  event.preventDefault();
+  $("task-form").classList.remove("dragging");
+  addFiles(event.dataTransfer.files);
+});
+$("dictate").addEventListener("click", dictate);
+$("chat-search").addEventListener("input", () => { if (state) renderHistory(); });
+function newChat() {
+  clearDraft();
+  selectChat(null);
+  $("prompt").focus();
+}
+$("new-task").addEventListener("click", newChat);
+$("home").addEventListener("click", newChat);
 $("trash-open").addEventListener("click", () => {
+  clearDraft();
   ++selectionVersion;
   view = "trash";
   selectedChat = null;
@@ -388,13 +603,30 @@ $("trash-open").addEventListener("click", () => {
   $("conversation").scrollTop = 0;
 });
 $("active-task").addEventListener("click", () => selectChat(state.current.chat_id));
-$("mobile-menu").addEventListener("click", () => $("sidebar").classList.toggle("mobile-open"));
+const narrowScreen = matchMedia("(max-width: 900px)");
+const shell = document.querySelector(".app-shell");
+if (localStorage.getItem("zeno_sidebar") === "collapsed") shell.classList.add("sidebar-collapsed");
+$("mobile-menu").addEventListener("click", () => {
+  if (narrowScreen.matches) $("sidebar").classList.toggle("mobile-open");
+  else {
+    shell.classList.remove("sidebar-collapsed");
+    localStorage.setItem("zeno_sidebar", "open");
+  }
+});
+$("sidebar-close").addEventListener("click", () => {
+  if (narrowScreen.matches) $("sidebar").classList.remove("mobile-open");
+  else {
+    shell.classList.add("sidebar-collapsed");
+    localStorage.setItem("zeno_sidebar", "collapsed");
+  }
+});
 $("computer-toggle").addEventListener("click", () => setDrawer(!drawerOpen));
 $("computer-close").addEventListener("click", () => setDrawer(false));
 $("practice").addEventListener("click", async () => {
   try {
     await post("/api/reset-fixture", {});
     $("prompt").value = 'In the practice form, type "Hello from Zeno" into Your note and click Save note. Confirm the saved receipt.';
+    updateComposer();
     $("prompt").focus();
   } catch (error) { toast(error.message); }
 });

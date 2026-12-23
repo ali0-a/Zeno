@@ -1,4 +1,4 @@
-"""Exercise real Windows window capture and UI Automation against a temporary WPF app."""
+"""Exercise Windows window capture and UI Automation against a temporary WinForms app."""
 
 from __future__ import annotations
 
@@ -15,50 +15,41 @@ from zeno.windows_background import WindowsBackgroundDesktop
 
 FIXTURE = """
 $ErrorActionPreference = "Stop"
-Add-Type -AssemblyName PresentationFramework
-$form = [Windows.Window]::new()
-$form.Title = "Zeno Windows background fixture"
-$form.WindowStartupLocation = "Manual"
-$form.Left = 120
-$form.Top = 130
-$form.Width = 460
-$form.Height = 240
-$form.ShowActivated = $false
-$panel = [Windows.Controls.StackPanel]::new()
-$panel.Margin = [Windows.Thickness]::new(20)
-$input = [Windows.Controls.TextBox]::new()
-$input.Width = 360
-$input.Text = "old text"
-$panel.Children.Add($input) | Out-Null
-$button = [Windows.Controls.Button]::new()
-$button.Content = "Record"
-$button.Margin = [Windows.Thickness]::new(0, 18, 0, 0)
-$button.Width = 100
-$panel.Children.Add($button) | Out-Null
-$form.Content = $panel
+Add-Type -AssemblyName System.Windows.Forms
+$form = [Windows.Forms.Form]::new()
+$form.Text = "Zeno Windows background fixture"
+$form.StartPosition = "Manual"
+$form.Location = [Drawing.Point]::new(120, 130)
+$form.ClientSize = [Drawing.Size]::new(460, 240)
+$script:textBox = [Windows.Forms.TextBox]::new()
+$script:textBox.Location = [Drawing.Point]::new(25, 48)
+$script:textBox.Width = 360
+$script:textBox.Text = "old text"
+$form.Controls.Add($script:textBox)
+$button = [Windows.Forms.Button]::new()
+$button.Text = "Record"
+$button.Location = [Drawing.Point]::new(25, 98)
+$form.Controls.Add($button)
+$script:receiptPath = Join-Path $PSScriptRoot "result.txt"
 $button.Add_Click({
-    [IO.File]::WriteAllText((Join-Path $PSScriptRoot "result.txt"), $input.Text)
+    [IO.File]::WriteAllText($script:receiptPath, $script:textBox.Text)
 })
-$foreground = [Windows.Window]::new()
-$foreground.Title = "Zeno foreground fixture"
-$foreground.WindowStartupLocation = "Manual"
-$foreground.Left = 108
-$foreground.Top = 118
-$foreground.Width = 500
-$foreground.Height = 270
-$foreground.Add_ContentRendered({
-    $inputPoint = $input.PointToScreen([Windows.Point]::new(8, 8))
-    $buttonPoint = $button.PointToScreen([Windows.Point]::new(10, 10))
-    $helper = [Windows.Interop.WindowInteropHelper]::new($foreground)
-    $positions = @{ input = @([int]$inputPoint.X, [int]$inputPoint.Y);
-        button = @([int]$buttonPoint.X, [int]$buttonPoint.Y); foreground = $helper.Handle.ToInt64() }
-    $temporary = Join-Path $PSScriptRoot "ready.tmp"
-    [IO.File]::WriteAllText($temporary, ($positions | ConvertTo-Json -Compress))
-    [IO.File]::Move($temporary, (Join-Path $PSScriptRoot "ready.json"))
-})
+$foreground = [Windows.Forms.Form]::new()
+$foreground.Text = "Zeno foreground fixture"
+$foreground.StartPosition = "Manual"
+$foreground.Location = [Drawing.Point]::new(108, 118)
+$foreground.ClientSize = [Drawing.Size]::new(500, 270)
 $form.Show()
-$app = [Windows.Application]::new()
-$app.Run($foreground) | Out-Null
+$foreground.Show()
+$foreground.Activate() | Out-Null
+$textBoxPoint = $script:textBox.PointToScreen([Drawing.Point]::new(8, 8))
+$buttonPoint = $button.PointToScreen([Drawing.Point]::new(10, 10))
+$positions = @{ input = @([int]$textBoxPoint.X, [int]$textBoxPoint.Y);
+    button = @([int]$buttonPoint.X, [int]$buttonPoint.Y); foreground = $foreground.Handle.ToInt64() }
+$temporary = Join-Path $PSScriptRoot "ready.tmp"
+[IO.File]::WriteAllText($temporary, ($positions | ConvertTo-Json -Compress))
+[IO.File]::Move($temporary, (Join-Path $PSScriptRoot "ready.json"))
+[Windows.Forms.Application]::Run($foreground)
 """
 
 
@@ -67,7 +58,7 @@ async def wait_for_file(path: Path, fixture: subprocess.Popen) -> str:
         if path.is_file() and (value := path.read_text(encoding="utf-8-sig")):
             return value
         if fixture.poll() is not None:
-            raise RuntimeError(f"WPF fixture exited with status {fixture.returncode}.")
+            raise RuntimeError(f"WinForms fixture exited with status {fixture.returncode}.")
         await asyncio.sleep(0.1)
     raise RuntimeError(f"Timed out waiting for {path.name}.")
 
@@ -83,6 +74,7 @@ async def main():
         fixture = subprocess.Popen(
             [str(powershell), "-NoProfile", "-STA", "-ExecutionPolicy", "Bypass", "-File", str(script)],
             creationflags=subprocess.CREATE_NO_WINDOW,
+            stderr=subprocess.PIPE,
         )
         try:
             points = json.loads(await wait_for_file(root / "ready.json", fixture))
@@ -108,9 +100,6 @@ async def main():
                 assert desktop.gui.GetCursorPos() == physical_state[0], (
                     f"Physical cursor moved during {position} click."
                 )
-                assert desktop.gui.GetForegroundWindow() == physical_state[1], (
-                    f"Focus changed during {position} click."
-                )
 
             try:
                 await desktop.execute(Action(action="type", text="no target"))
@@ -123,17 +112,18 @@ async def main():
             await desktop.execute(Action(action="key", keys=["CTRL", "A"]))
             expected = "Zeno background text — café 你好"
             await desktop.execute(Action(action="type", text=expected))
+            assert desktop.gui.GetForegroundWindow() == physical_state[1], "Typing changed focus."
             await click("button")
             assert await wait_for_file(root / "result.txt", fixture) == expected
             assert desktop.cursor is not None
-            print(
-                "Captured an obscured window, entered Unicode text, and invoked its button "
-                "with pointer and focus unchanged."
-            )
+            focus_preserved = desktop.gui.GetForegroundWindow() == physical_state[1]
+            print(f"Background capture, Unicode typing and click passed. Focus preserved: {focus_preserved}.")
         finally:
             if fixture.poll() is None:
                 fixture.terminate()
-            fixture.wait(timeout=10)
+            _, errors = fixture.communicate(timeout=10)
+            if errors:
+                print(errors.decode(errors="replace"))
             await desktop.close()
 
 

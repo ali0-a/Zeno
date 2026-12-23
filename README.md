@@ -88,9 +88,13 @@ Ask Zeno to open or use an installed application, work with your Mac's local fil
 personal desktop, and it automatically selects the Mac. General web tasks use the isolated browser.
 macOS must allow Accessibility (mouse/keyboard input) and Screen & System Audio Recording for the host app
 identified by its permission prompt. After enabling these permissions, select **Retry connection** in the task.
-The agent can open installed applications, use Command shortcuts, and control the primary display. Use Stop
-in the dashboard or move the mouse to a screen corner to interrupt input. Native control and browser preview
-share the same chats and memory. The `local-agent` branch provides launchers for Mac and Windows.
+On recent macOS releases, app control is listed under **System & App Protection Override**.
+Personal Mac tasks use background control by default. Zeno captures the selected application window,
+uses macOS Accessibility to click supported controls and enter text, and shows its purple cursor in
+the Computer panel while you use your own pointer. Some gestures, shortcuts, and controls require
+physical input. To use the primary-display controller for a task, explicitly ask Zeno to use your
+physical mouse. You can also set `ZENO_MAC_CONTROL=physical` to change the default.
+Use Stop in the dashboard to interrupt a task. Both modes share the same chats and memory.
 
 ## Give Zeno its own computer
 
@@ -107,7 +111,8 @@ mounted inside it, and the OpenRouter key stays on the dashboard host.
 
 General tasks use Zeno's virtual computer by default. The Computer panel shows its independent purple cursor.
 When you explicitly ask for your Mac, Windows PC, existing browser session or local files, Zeno can select
-the personal desktop if enabled. That environment uses the host mouse and keyboard.
+the personal desktop if enabled. Mac background mode uses the selected app window, while Windows
+native control and Mac physical control use the host mouse and keyboard.
 
 On Windows or another host, connect to an authenticated Linux desktop worker using `ZENO_WORKER_URL`,
 `ZENO_WORKER_TOKEN_FILE` and `ZENO_DEFAULT_COMPUTER=dedicated` in `.env.local`. The

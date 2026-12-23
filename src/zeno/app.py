@@ -16,6 +16,7 @@ from starlette.middleware.trustedhost import TrustedHostMiddleware
 from .config import Settings
 from .desktop import BrowserDesktop, DesktopError, NativeDesktop, RemoteDesktop, preview_with_cursor
 from .engine import ACTIVE, Engine
+from .mac_background import MacBackgroundDesktop
 from .provider import OpenRouter
 from .schemas import Action, Preference, TaskRequest
 
@@ -35,7 +36,7 @@ class MemoryToggle(BaseModel):
 
 class DesktopTarget(BaseModel):
     model_config = ConfigDict(extra="forbid")
-    backend: Literal["browser", "native", "remote"]
+    backend: Literal["browser", "native", "remote", "mac_background"]
 
 
 def create_app(settings: Settings | None = None, desktop=None, provider=None) -> FastAPI:
@@ -54,16 +55,21 @@ def create_app(settings: Settings | None = None, desktop=None, provider=None) ->
                 candidate = BrowserDesktop(settings.data_dir)
             elif backend == "native":
                 candidate = NativeDesktop()
+            elif backend == "mac_background":
+                candidate = MacBackgroundDesktop()
             else:
                 candidate = RemoteDesktop(settings.worker_url, settings.worker_token)
         try:
-            if backend == "native" and sys.platform == "darwin":
+            if backend in {"native", "mac_background"} and sys.platform == "darwin":
                 permissions = await asyncio.to_thread(NativeDesktop.mac_permissions, True)
                 if not all(permissions.values()):
                     raise DesktopError(
-                        "Enable Accessibility and Screen & System Audio Recording for Zeno's host app "
+                        "Enable Mac app control (Accessibility or System & App Protection Override) "
+                        "and Screen & System Audio Recording for Zeno "
                         "in macOS System Settings → Privacy & Security."
                     )
+            if isinstance(candidate, MacBackgroundDesktop):
+                candidate.reset_target()
             if backend not in desktop_cache:
                 await candidate.start()
                 desktop_cache[backend] = candidate
@@ -90,10 +96,12 @@ def create_app(settings: Settings | None = None, desktop=None, provider=None) ->
                 desktop = BrowserDesktop(settings.data_dir)
             elif settings.backend == "native":
                 desktop = NativeDesktop()
+            elif settings.backend == "mac_background":
+                desktop = MacBackgroundDesktop()
             elif settings.backend == "remote":
                 desktop = RemoteDesktop(settings.worker_url, settings.worker_token)
             else:
-                raise ValueError("ZENO_BACKEND must be browser, remote or native.")
+                raise ValueError("ZENO_BACKEND must be browser, remote, native or mac_background.")
         try:
             try:
                 await desktop.start()
@@ -206,7 +214,7 @@ def create_app(settings: Settings | None = None, desktop=None, provider=None) ->
             frame = await desktop.screenshot()
         except Exception:
             raise HTTPException(503, "Desktop screenshot unavailable.") from None
-        if isinstance(desktop, (BrowserDesktop, RemoteDesktop)):
+        if isinstance(desktop, (BrowserDesktop, RemoteDesktop, MacBackgroundDesktop)):
             return Response(preview_with_cursor(frame, desktop.cursor), media_type="image/png")
         return Response(frame.png, media_type="image/png")
 

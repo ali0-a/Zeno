@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import os
 import secrets
+import sys
 from dataclasses import dataclass, field
 from pathlib import Path
 
@@ -17,6 +18,7 @@ class Settings:
     backend: str = "browser"
     allow_native: bool = False
     prefer_dedicated: bool = False
+    prefer_background: bool = False
     data_dir: Path = Path("data")
     worker_url: str = "http://127.0.0.1:8001"
     worker_token: str = field(default="", repr=False)
@@ -42,6 +44,8 @@ class Settings:
             model=values.get("ZENO_MODEL") or MODEL,
             backend=values.get("ZENO_BACKEND") or "browser",
             prefer_dedicated=values.get("ZENO_DEFAULT_COMPUTER") == "dedicated",
+            prefer_background=sys.platform == "darwin"
+            and values.get("ZENO_MAC_CONTROL", "background") == "background",
             data_dir=Path(values.get("ZENO_DATA_DIR") or "data"),
             worker_url=values.get("ZENO_WORKER_URL") or "http://127.0.0.1:8001",
             worker_token=token,

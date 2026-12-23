@@ -4,22 +4,15 @@ const active = new Set(["running", "paused", "awaiting_approval", "stopping"]);
 const names = {running:"Working", paused:"Paused", awaiting_approval:"Your input", stopping:"Stopping…",
   completed:"Done", failed:"Needs attention", stopped:"Stopped", limit_reached:"Limit reached"};
 const themeButtons = document.querySelectorAll("[data-theme-choice]");
-const systemTheme = window.matchMedia("(prefers-color-scheme: dark)");
-let selectedTheme = localStorage.getItem("zeno_theme");
 function applyTheme(theme) {
   document.documentElement.dataset.theme = theme;
   themeButtons.forEach(button => button.setAttribute("aria-pressed", String(button.dataset.themeChoice === theme)));
 }
 themeButtons.forEach(button => button.addEventListener("click", () => {
-  selectedTheme = button.dataset.themeChoice;
-  localStorage.setItem("zeno_theme", selectedTheme);
-  applyTheme(selectedTheme);
+  localStorage.setItem("zeno_theme", button.dataset.themeChoice);
+  applyTheme(button.dataset.themeChoice);
 }));
-if (!["light", "dark"].includes(selectedTheme)) selectedTheme = null;
-applyTheme(selectedTheme || (systemTheme.matches ? "dark" : "light"));
-systemTheme.addEventListener("change", event => {
-  if (!selectedTheme) applyTheme(event.matches ? "dark" : "light");
-});
+applyTheme(localStorage.getItem("zeno_theme") === "light" ? "light" : "dark");
 
 let token = sessionStorage.getItem("zeno_token") || "";
 const hash = new URLSearchParams(location.hash.slice(1));
@@ -225,7 +218,7 @@ async function selectChat(chatId) {
   turns = [];
   renderedThread = "";
   setDrawer(false);
-  $("sidebar").classList.remove("mobile-open");
+  $("history-dialog").close();
   if (chatId) sessionStorage.setItem("zeno_chat", chatId);
   else sessionStorage.removeItem("zeno_chat");
   render();
@@ -414,19 +407,22 @@ function render() {
   const current = state.current;
   const busy = Boolean(current && active.has(current.status));
   const sameChat = current?.chat_id === selectedChat;
-  const title = view === "trash" ? "Recently deleted" : ((state.chats || []).find(chat => chat.id === selectedChat)?.title || turns[0]?.prompt || "New chat");
+  const title = view === "trash" ? "Recently deleted" : ((state.chats || []).find(chat => chat.id === selectedChat)?.title || turns[0]?.prompt || "");
   $("connect").classList.add("hidden");
   $("chat-title").textContent = title;
   $("chat-title").title = title;
-  $("model-label").textContent = state.model === "anthropic/claude-haiku-5.5" ? "Claude Haiku 5.5" : state.model;
+  $("chat-title").classList.toggle("hidden", !title);
   $("memory-indicator").textContent = state.memory_enabled ? "On" : "Off";
   $("active-task").classList.toggle("hidden", !busy || sameChat);
-  $("status").textContent = busy ? (sameChat ? names[current.status] : "Another chat is running") : "Ready";
-  document.querySelector(".task-panel").classList.toggle("empty-chat", view === "chat" && !selectedChat && !turns.length);
+  const status = busy ? (sameChat ? names[current.status] : "Another chat is running") : "";
+  if ($("status").textContent !== status) $("status").textContent = status;
+  const emptyChat = view === "chat" && !selectedChat && !turns.length;
+  document.querySelector(".task-panel").classList.toggle("empty-chat", emptyChat);
+  $("task-starters").classList.toggle("hidden", !emptyChat);
   updateComposer();
   $("chat-stop").classList.toggle("hidden", !busy || !sameChat);
   $("chat-stop").disabled = current?.status === "stopping";
-  $("prompt").placeholder = selectedChat ? "Reply to Zeno…" : "Ask Zeno…";
+  $("prompt").placeholder = selectedChat ? "Reply to Zeno…" : "Give Zeno a task…";
   $("practice").disabled = busy;
   $("practice").classList.toggle("hidden", (state.default_backend || state.backend) !== "browser");
   $("pause").disabled = !current || !["running", "paused"].includes(current.status);
@@ -439,6 +435,7 @@ function render() {
   $("computer-toggle").querySelector("span").textContent = state.backend === "remote" ? "Zeno’s computer" :
     state.backend === "mac_background" ? "Your Mac" : state.backend === "windows_background" ? "Your Windows PC" :
     state.backend === "native" ? state.computer : "Computer";
+  $("computer-toggle").setAttribute("aria-label", $("computer-toggle").textContent);
   if (state.dedicated_unavailable && !render.dedicatedNotice) {
     render.dedicatedNotice = true;
     toast("Zeno’s virtual desktop is offline. The isolated browser is available.");
@@ -570,6 +567,14 @@ $("prompt").addEventListener("keydown", event => {
 });
 $("prompt").addEventListener("input", updateComposer);
 $("attach").addEventListener("click", () => $("file-input").click());
+$("start-file").addEventListener("click", () => $("file-input").click());
+document.querySelectorAll("[data-draft]").forEach(button => button.addEventListener("click", () => {
+  const prompt = $("prompt");
+  if (!prompt.value.trim()) prompt.value = button.dataset.draft;
+  prompt.focus();
+  prompt.setSelectionRange(prompt.value.length, prompt.value.length);
+  updateComposer();
+}));
 $("file-input").addEventListener("change", event => {
   addFiles(event.target.files);
   event.target.value = "";
@@ -610,29 +615,14 @@ $("trash-open").addEventListener("click", () => {
   selectedChat = null;
   turns = [];
   setDrawer(false);
-  $("sidebar").classList.remove("mobile-open");
+  $("history-dialog").close();
   sessionStorage.removeItem("zeno_chat");
   render();
   $("conversation").scrollTop = 0;
 });
 $("active-task").addEventListener("click", () => selectChat(state.current.chat_id));
-const narrowScreen = matchMedia("(max-width: 900px)");
-const shell = document.querySelector(".app-shell");
-if (localStorage.getItem("zeno_sidebar") === "collapsed") shell.classList.add("sidebar-collapsed");
-$("mobile-menu").addEventListener("click", () => {
-  if (narrowScreen.matches) $("sidebar").classList.toggle("mobile-open");
-  else {
-    shell.classList.remove("sidebar-collapsed");
-    localStorage.setItem("zeno_sidebar", "open");
-  }
-});
-$("sidebar-close").addEventListener("click", () => {
-  if (narrowScreen.matches) $("sidebar").classList.remove("mobile-open");
-  else {
-    shell.classList.add("sidebar-collapsed");
-    localStorage.setItem("zeno_sidebar", "collapsed");
-  }
-});
+$("history-open").addEventListener("click", () => $("history-dialog").showModal());
+$("history-close").addEventListener("click", () => $("history-dialog").close());
 $("computer-toggle").addEventListener("click", () => setDrawer(!drawerOpen));
 $("computer-close").addEventListener("click", () => setDrawer(false));
 $("practice").addEventListener("click", async () => {
@@ -703,7 +693,7 @@ function renderMemory(data) {
   }
 }
 $("memory-open").addEventListener("click", async () => {
-  $("sidebar").classList.remove("mobile-open");
+  $("history-dialog").close();
   try { renderMemory(await (await api("/api/memory")).json()); $("memory-dialog").showModal(); }
   catch (error) { toast(error.message); }
 });

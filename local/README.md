@@ -61,16 +61,18 @@ Open Chrome to use the dashboard, including the microphone button for dictation 
 For an independent virtual cursor on Windows, configure a private Linux worker from the `cloud-agent`
 branch with `ZENO_DEFAULT_COMPUTER=dedicated`, `ZENO_WORKER_URL` and `ZENO_WORKER_TOKEN_FILE`.
 Autonomous mode is the default. Select **Review each action** to confirm inputs manually.
-Ask "Open Notepad on my Windows PC and type a short note" to test your native desktop, or ask for
-web research to use the isolated browser. Zeno lists and opens installed Start menu apps, supports
-Windows-key shortcuts and Unicode typing, and scales high-resolution screenshots to match its cursor.
-Keep Windows signed in and unlocked, use the primary display, and avoid moving your mouse during tasks.
+Ask "Use the open Notepad window on my Windows PC and type a short note" to try background control.
+It captures that window and uses Windows UI Automation for supported clicks, text entry, and scrolling.
+The purple cursor is visible in the Computer panel. The window must be open and restored. If keeping
+focus in your current app matters, open the target window yourself before starting the task.
+Web research uses the isolated browser. For gestures or shortcuts that need physical input, explicitly
+ask Zeno to use your physical mouse. The physical controller uses the primary display.
+Keep Windows signed in and unlocked.
 Applications retain the permissions of your Windows user; elevated UAC and secure desktops are not
 supported. Zeno cannot operate while the machine is asleep or shut down.
 
 Use **Stop** in the dashboard to block further input. Moving the pointer to a screen corner triggers
 PyAutoGUI's fail-safe on its next input operation; it is not a global emergency-stop hotkey.
 Ctrl+C in Zeno's terminal shuts down the process. Pause the task before manual takeover.
-Your API key and `data/` stay local and are excluded from Git. The test suite simulates Windows mouse
-and keyboard input. The included browser test runs without API credits. Verify the native Notepad
-task on the Windows computer after installation.
+Your API key and `data/` stay local and are excluded from Git. The compatibility workflow runs
+an isolated browser on both systems and exercises background capture, typing, and clicks in a Windows test window.

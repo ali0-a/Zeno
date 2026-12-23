@@ -10,12 +10,8 @@ from dataclasses import dataclass
 
 from PIL import Image, ImageDraw
 
-from .desktop import DesktopError, NativeDesktop, decode_frame
+from .desktop import BackgroundActionUnavailable, DesktopError, NativeDesktop, decode_frame
 from .schemas import Action, Frame, MacBackgroundAppAction
-
-
-class BackgroundActionUnavailable(DesktopError):
-    """An action cannot be delivered to the selected window without global input."""
 
 
 @dataclass(frozen=True)
@@ -35,6 +31,7 @@ class Window:
 
 class MacBackgroundDesktop(NativeDesktop):
     name = "Your Mac · background control"
+    background = True
 
     def __init__(self):
         super().__init__()

@@ -18,6 +18,8 @@ browser = ["playwright>=1.66,<1.67"]
 native = [
   "pyautogui>=0.9.54,<1",
   "pyobjc-framework-ApplicationServices>=13.1,<14; sys_platform == 'darwin'",
+  "comtypes>=1.4,<2; sys_platform == 'win32'",
+  "pywin32>=308; sys_platform == 'win32'",
 ]
 dev = ["pytest>=9.2,<10", "pytest-asyncio>=1.5,<2", "ruff>=0.17,<0.18"]
 

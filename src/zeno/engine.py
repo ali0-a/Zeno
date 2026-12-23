@@ -16,17 +16,17 @@ from pydantic import ValidationError
 
 from .attachments import MAX_FILES, attachment_content, save_attachments
 from .config import Settings
-from .desktop import BrowserDesktop, Desktop, DesktopError, NativeDesktop
-from .mac_background import BackgroundActionUnavailable, MacBackgroundDesktop
+from .desktop import BackgroundActionUnavailable, BrowserDesktop, Desktop, DesktopError, NativeDesktop
+from .mac_background import MacBackgroundDesktop
 from .memory import Memory, relevant_tasks
 from .provider import SYSTEM, ProviderError
 from .routing import explicit_personal_intent, explicit_physical_cursor, explicit_web_intent
 from .schemas import (
     Action,
+    BackgroundAppAction,
     BrowseAction,
     DesktopAppAction,
     Frame,
-    MacBackgroundAppAction,
     PersonalComputerRequest,
     PlanUpdate,
     RecallRequest,
@@ -35,6 +35,7 @@ from .schemas import (
     TaskRequest,
 )
 from .trash import RETENTION_SECONDS, ChatTrash
+from .windows_background import WindowsBackgroundDesktop
 
 ACTIVE = {"running", "paused", "awaiting_approval", "stopping"}
 
@@ -317,7 +318,7 @@ class Engine:
                     self.desktop = await self.desktop_selector(self.default_backend)
             if self.desktop.unavailable:
                 raise ValueError("Restart the desktop after the uncertain action result.")
-            if isinstance(self.desktop, MacBackgroundDesktop):
+            if isinstance(self.desktop, (MacBackgroundDesktop, WindowsBackgroundDesktop)):
                 self.desktop.reset_target()
             if request.chat_id and not self.chat_jobs(request.chat_id):
                 raise ValueError("This conversation does not exist.")
@@ -398,12 +399,15 @@ class Engine:
                     raise Halt
                 try:
                     use_background = (
-                        sys.platform == "darwin"
+                        sys.platform in {"darwin", "win32"}
                         and self.settings.prefer_background
                         and not explicit_physical_cursor(job.prompt)
                     )
+                    background_backend = (
+                        "mac_background" if sys.platform == "darwin" else "windows_background"
+                    )
                     self.desktop = await self.desktop_selector(
-                        "mac_background" if use_background else "native"
+                        background_backend if use_background else "native"
                     )
                     job.environment = "personal"
                     job.used_computer = True
@@ -584,7 +588,7 @@ class Engine:
                     job.used_computer = True
                     job.environment = (
                         "personal"
-                        if self.settings.backend in {"native", "mac_background"}
+                        if isinstance(self.desktop, NativeDesktop) or self.settings.backend == "native"
                         else self.settings.backend
                     )
                     frame = await self.desktop.screenshot()
@@ -686,14 +690,17 @@ class Engine:
                     if not isinstance(self.desktop, NativeDesktop) or self.settings.backend not in {
                         "native",
                         "mac_background",
+                        "windows_background",
                     }:
                         result = "The personal desktop is not selected. Use the assigned environment."
                     elif sys.platform != expected_platform:
                         result = "This application tool is unavailable on the current operating system."
                     else:
-                        background = isinstance(self.desktop, MacBackgroundDesktop)
+                        background = isinstance(
+                            self.desktop, (MacBackgroundDesktop, WindowsBackgroundDesktop)
+                        )
                         app_action = (
-                            MacBackgroundAppAction.model_validate(arguments)
+                            BackgroundAppAction.model_validate(arguments)
                             if background
                             else DesktopAppAction.model_validate(arguments)
                         )

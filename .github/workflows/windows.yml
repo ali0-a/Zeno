@@ -1,4 +1,4 @@
-name: Windows compatibility
+name: Mac and Windows compatibility
 
 on:
   push:
@@ -29,6 +29,28 @@ jobs:
           [void][System.Management.Automation.Language.Parser]::ParseFile(
             (Join-Path (Get-Location) "local/start.ps1"), [ref]$tokens, [ref]$errors)
           if ($errors.Count -gt 0) { throw ($errors | Out-String) }
+      - name: Run automated tests
+        run: python -m pytest -q
+      - name: Test the isolated browser
+        run: python scripts/verify_platform.py
+      - name: Test background window capture and control
+        run: python scripts/verify_windows_background.py
+  macos:
+    runs-on: macos-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - name: Install Zeno and Chromium
+        run: |
+          python -m pip install -e '.[browser,native,dev]'
+          python -m playwright install chromium
+      - name: Validate Mac launcher syntax
+        run: |
+          sh -n local/start-mac.sh
+          sh -n local/start-virtual-desktop.sh
       - name: Run automated tests
         run: python -m pytest -q
       - name: Test the isolated browser

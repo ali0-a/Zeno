@@ -34,7 +34,7 @@ if (-not (Test-Path ".env.local")) {
     exit 0
 }
 
-Write-Host "Zeno will choose the isolated browser or your Windows desktop automatically."
-Write-Host "Open the private dashboard link below in Chrome. Move the mouse to a corner to interrupt input."
+Write-Host "Zeno uses background window control on Windows by default."
+Write-Host "Open the private dashboard link below. Use Stop in the dashboard to interrupt a task."
 & $Python -m zeno --backend browser --allow-native --env-file .env.local --port $Port
 if ($LASTEXITCODE -ne 0) { throw "Zeno stopped with an error." }

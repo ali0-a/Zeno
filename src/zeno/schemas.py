@@ -213,19 +213,22 @@ class DesktopAppAction(BaseModel):
 MacAppAction = DesktopAppAction
 
 
-class MacBackgroundAppAction(BaseModel):
+class BackgroundAppAction(BaseModel):
     model_config = ConfigDict(extra="forbid", str_strip_whitespace=True)
     action: Literal["list", "open", "windows", "select"]
     app: str | None = Field(default=None, min_length=1, max_length=120)
     window_id: int | None = Field(default=None, ge=1)
 
     @model_validator(mode="after")
-    def check_target(self) -> MacBackgroundAppAction:
+    def check_target(self) -> BackgroundAppAction:
         if self.action == "open" and not self.app:
             raise ValueError("Choose the exact installed application name.")
         if self.action == "select" and self.window_id is None:
             raise ValueError("Choose a window ID from the application window list.")
         return self
+
+
+MacBackgroundAppAction = BackgroundAppAction
 
 
 class PersonalComputerRequest(BaseModel):

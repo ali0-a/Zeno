@@ -14,6 +14,7 @@ Zeno uses **Claude Haiku 5.5 through OpenRouter** (`anthropic/claude-haiku-5.5`)
 - Separate conversations with persisted follow-ups, completed task history, and editable preference memory.
 - A chat-first dashboard with the computer panel appearing when the agent uses its computer tools.
 - A separate virtual desktop option with its own cursor, keyboard, applications, and files.
+- Mac and Windows application-window background control with a separate cursor in the Computer panel.
 - Searchable, collapsible chat sidebar, light and dark themes, file attachments, and voice dictation.
 - An owned browser preview for development; a worker interface for a dedicated Linux desktop.
 - Native macOS and Windows controllers with app discovery, Unicode typing, automatic desktop selection,
@@ -111,8 +112,8 @@ mounted inside it, and the OpenRouter key stays on the dashboard host.
 
 General tasks use Zeno's virtual computer by default. The Computer panel shows its independent purple cursor.
 When you explicitly ask for your Mac, Windows PC, existing browser session or local files, Zeno can select
-the personal desktop if enabled. Mac background mode uses the selected app window, while Windows
-native control and Mac physical control use the host mouse and keyboard.
+the personal desktop if enabled. Background mode uses the selected app window on both operating systems.
+Physical control uses the host mouse and keyboard when explicitly selected.
 
 On Windows or another host, connect to an authenticated Linux desktop worker using `ZENO_WORKER_URL`,
 `ZENO_WORKER_TOKEN_FILE` and `ZENO_DEFAULT_COMPUTER=dedicated` in `.env.local`. The
@@ -131,9 +132,15 @@ Run Zeno on your own Windows 11 PC while signed in. Install Python 3.12 or newer
 Set `OPENROUTER_API_KEY` in the local `.env.local` file when prompted, then run the launcher again.
 Open the private dashboard link in Chrome. Browser tasks run in an isolated Chromium session;
 requests such as "Open Notepad", "Open Chrome", or "Organize my Downloads folder" select the Windows
-desktop automatically. Zeno can open Start menu apps, send Windows-key shortcuts, and type Unicode text.
-Keep Windows signed in and unlocked, using its primary display. Native input uses the normal user's
-permissions, so secure UAC and sign-in screens are outside the controller's scope.
+desktop automatically. Personal tasks default to background control. Zeno captures the selected window,
+uses Windows UI Automation to operate its supported controls, and displays a purple cursor in the
+Computer panel. Keep the window open and restored while you use another app. App launches may take
+foreground focus, so open the window first when you need uninterrupted focus in your current app.
+
+Ask to use your physical mouse for a particular task, or set `ZENO_WINDOWS_CONTROL=physical` to
+change the default. Physical control supports Windows-key shortcuts and targets the primary display.
+Keep Windows signed in and unlocked. Elevated apps and secure UAC and sign-in screens are outside the
+controller's scope.
 
 ## Control and data
 

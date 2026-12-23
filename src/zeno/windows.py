@@ -172,3 +172,13 @@ def launch_app(app_id: str) -> None:
         stdout=subprocess.DEVNULL,
         stderr=subprocess.DEVNULL,
     )
+
+
+def launch_app_background(app_id: str) -> None:
+    shell_execute = ctypes.windll.shell32.ShellExecuteW
+    shell_execute.argtypes = [ctypes.c_void_p, *[ctypes.c_wchar_p] * 4, ctypes.c_int]
+    shell_execute.restype = ctypes.c_void_p
+    # Applications can still activate themselves after launch.
+    result = shell_execute(None, "open", "shell:AppsFolder\\" + app_id, None, None, 4)
+    if not result or result <= 32:
+        raise OSError("Windows could not open that Start menu app.")

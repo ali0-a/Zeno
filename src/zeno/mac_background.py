@@ -1,0 +1,470 @@
+"""Control one macOS application window through Accessibility, without global input."""
+
+from __future__ import annotations
+
+import asyncio
+import io
+import subprocess
+import sys
+from dataclasses import dataclass
+
+from PIL import Image, ImageDraw
+
+from .desktop import DesktopError, NativeDesktop, decode_frame
+from .schemas import Action, Frame, MacBackgroundAppAction
+
+
+class BackgroundActionUnavailable(DesktopError):
+    """An action cannot be delivered to the selected window without global input."""
+
+
+@dataclass(frozen=True)
+class Window:
+    id: int
+    pid: int
+    app: str
+    title: str
+    x: float
+    y: float
+    width: float
+    height: float
+
+    def public(self):
+        return {"id": self.id, "app": self.app, "title": self.title}
+
+
+class MacBackgroundDesktop(NativeDesktop):
+    name = "Your Mac · background control"
+
+    def __init__(self):
+        super().__init__()
+        self.target: Window | None = None
+        self.app_pid: int | None = None
+        self.focused = None
+        self.capture_size = (1280, 800)
+        self.select_all = False
+
+    async def start(self) -> None:
+        if sys.platform != "darwin":
+            raise DesktopError("Background application control is available on macOS.")
+        if not all(self.mac_permissions().values()):
+            raise DesktopError("Enable Zeno's Mac control and Screen Recording permissions.")
+        try:
+            import AppKit
+            import ApplicationServices as AX
+            import Quartz
+            from Foundation import NSMutableData
+        except ImportError:
+            raise DesktopError("Install the Mac background-control dependencies and restart Zeno.") from None
+        self.AX, self.Quartz, self.AppKit, self.NSMutableData = AX, Quartz, AppKit, NSMutableData
+
+    def _window(self, raw) -> Window | None:
+        bounds = raw.get("kCGWindowBounds", {})
+        width, height = bounds.get("Width", 0), bounds.get("Height", 0)
+        if raw.get("kCGWindowLayer") != 0 or width < 100 or height < 70:
+            return None
+        return Window(
+            int(raw["kCGWindowNumber"]),
+            int(raw["kCGWindowOwnerPID"]),
+            str(raw.get("kCGWindowOwnerName") or ""),
+            str(raw.get("kCGWindowName") or "Untitled"),
+            float(bounds["X"]),
+            float(bounds["Y"]),
+            float(width),
+            float(height),
+        )
+
+    def _windows(self, pid: int):
+        raw_windows = self.Quartz.CGWindowListCopyWindowInfo(
+            self.Quartz.kCGWindowListOptionAll, self.Quartz.kCGNullWindowID
+        )
+        windows = []
+        for raw in raw_windows or []:
+            if raw.get("kCGWindowOwnerPID") == pid:
+                window = self._window(raw)
+                if window:
+                    windows.append(window)
+        return windows
+
+    async def _window_list(self, pid: int):
+        return await asyncio.to_thread(self._windows, pid)
+
+    def _running_apps(self):
+        result = {}
+        for app in self.AppKit.NSWorkspace.sharedWorkspace().runningApplications():
+            name = app.localizedName()
+            if name and app.activationPolicy() == 0:
+                result[str(name).casefold()] = (str(name), int(app.processIdentifier()))
+        return result
+
+    def _select(self, window: Window):
+        self.target = window
+        self.app_pid = window.pid
+        self.focused = None
+        self.cursor = None
+        self.select_all = False
+        return {
+            "selected": window.public(),
+            "message": "Use the window screenshot and its local coordinates.",
+        }
+
+    def reset_target(self):
+        self.target = None
+        self.app_pid = None
+        self.focused = None
+        self.cursor = None
+        self.select_all = False
+
+    async def background_app(self, action: MacBackgroundAppAction) -> dict:
+        async with self.lock:
+            if action.action == "list":
+                installed = self.installed_mac_apps()
+                running = self._running_apps()
+                return {
+                    "applications": sorted(path.stem for path in installed.values())[:250],
+                    "running": sorted(name for name, _ in running.values()),
+                }
+            if action.action == "select":
+                if self.app_pid is None:
+                    return {"error": "Choose an application first."}
+                for window in await self._window_list(self.app_pid):
+                    if window.id == action.window_id:
+                        return self._select(window)
+                return {"error": "That window is no longer available. List windows again."}
+            if action.app:
+                running = self._running_apps()
+                name = action.app.strip().casefold()
+                match = running.get(name)
+                if not match and action.action == "open":
+                    path = self.installed_mac_apps().get(name)
+                    if not path:
+                        return {"error": "App not found. List installed app names and choose the exact name."}
+                    try:
+                        await asyncio.to_thread(
+                            subprocess.run,
+                            ["/usr/bin/open", "-g", "-a", str(path)],
+                            check=True,
+                            timeout=12,
+                            stdout=subprocess.DEVNULL,
+                            stderr=subprocess.DEVNULL,
+                        )
+                    except (subprocess.SubprocessError, OSError):
+                        return {"error": "macOS could not open that application in the background."}
+                    for _ in range(12):
+                        await asyncio.sleep(0.25)
+                        match = self._running_apps().get(name)
+                        if match:
+                            break
+                if not match:
+                    return {"error": "The requested application is not running."}
+                if self.app_pid != match[1]:
+                    self.target = None
+                    self.focused = None
+                    self.cursor = None
+                self.app_pid = match[1]
+            if self.app_pid is None:
+                return {"error": "Choose an installed or running application first."}
+            windows = await self._window_list(self.app_pid)
+            if not windows and action.action == "open":
+                # Apps opening their first window may need a moment.
+                for _ in range(5):
+                    await asyncio.sleep(0.3)
+                    windows = await self._window_list(self.app_pid)
+                    if windows:
+                        break
+            if len(windows) == 1:
+                return self._select(windows[0])
+            return {
+                "windows": [item.public() for item in windows[:40]],
+                "message": "Select the intended window by ID.",
+            }
+
+    def _placeholder(self, text: str) -> Frame:
+        self.capture_size = (1280, 800)
+        image = Image.new("RGB", self.capture_size, "#f3f5fa")
+        draw = ImageDraw.Draw(image)
+        draw.text((48, 55), "Zeno — Mac background control", fill="#26334d")
+        draw.text((48, 91), text, fill="#26334d")
+        output = io.BytesIO()
+        image.save(output, "PNG")
+        return decode_frame(output.getvalue())
+
+    def _capture_selected(self) -> Frame:
+        if self.target is None:
+            return self._placeholder(
+                "Choose an installed app and its window. Your physical cursor stays free."
+            )
+        for window in self._windows(self.target.pid):
+            if window.id != self.target.id:
+                continue
+            self.target = window
+            image = self.Quartz.CGWindowListCreateImage(
+                self.Quartz.CGRectNull,
+                self.Quartz.kCGWindowListOptionIncludingWindow,
+                window.id,
+                self.Quartz.kCGWindowImageBoundsIgnoreFraming,
+            )
+            if image is None:
+                raise DesktopError("The selected application window cannot be captured.")
+            data = self.NSMutableData.data()
+            destination = self.Quartz.CGImageDestinationCreateWithData(data, "public.png", 1, None)
+            self.Quartz.CGImageDestinationAddImage(destination, image, None)
+            if not self.Quartz.CGImageDestinationFinalize(destination):
+                raise DesktopError("Could not encode the selected application window.")
+            with Image.open(io.BytesIO(bytes(data))) as picture:
+                picture = picture.convert("RGB")
+                picture.thumbnail((1920, 1920), Image.Resampling.LANCZOS)
+                output = io.BytesIO()
+                picture.save(output, "PNG")
+            frame = decode_frame(output.getvalue())
+            self.capture_size = (frame.width, frame.height)
+            return frame
+        self.reset_target()
+        return self._placeholder(
+            "The selected window has closed or is no longer available. List windows to continue."
+        )
+
+    async def _capture(self) -> Frame:
+        return await asyncio.to_thread(self._capture_selected)
+
+    # Accessibility attributes operate on the named application, never the system-wide pointer.
+    def _get(self, element, attribute):
+        status, value = self.AX.AXUIElementCopyAttributeValue(element, attribute, None)
+        return value if status == 0 else None
+
+    def _settable(self, element, attribute):
+        status, allowed = self.AX.AXUIElementIsAttributeSettable(element, attribute, None)
+        return status == 0 and allowed
+
+    def _set(self, element, attribute, value):
+        return self.AX.AXUIElementSetAttributeValue(element, attribute, value) == 0
+
+    def _actions(self, element):
+        status, actions = self.AX.AXUIElementCopyActionNames(element, None)
+        return list(actions or []) if status == 0 else []
+
+    def _geometry(self, element):
+        point = self._get(element, "AXPosition")
+        size = self._get(element, "AXSize")
+        if point is None or size is None:
+            return None
+        valid_point, position = self.AX.AXValueGetValue(point, self.AX.kAXValueCGPointType, None)
+        valid_size, dimensions = self.AX.AXValueGetValue(size, self.AX.kAXValueCGSizeType, None)
+        if not (valid_point and valid_size):
+            return None
+        return float(position.x), float(position.y), float(dimensions.width), float(dimensions.height)
+
+    def _ax_window(self):
+        if self.target is None:
+            raise BackgroundActionUnavailable("Select an application window before operating it.")
+        application = self.AX.AXUIElementCreateApplication(self.target.pid)
+        self.AX.AXUIElementSetMessagingTimeout(application, 1.5)
+        matches = []
+        for candidate in self._get(application, "AXWindows") or []:
+            geometry = self._geometry(candidate)
+            if geometry:
+                difference = sum(
+                    abs(a - b)
+                    for a, b in zip(
+                        geometry, (self.target.x, self.target.y, self.target.width, self.target.height)
+                    )
+                )
+                title = self._get(candidate, "AXTitle")
+                title_mismatch = self.target.title != "Untitled" and title != self.target.title
+                if difference <= 100:
+                    matches.append(((title_mismatch, difference), candidate))
+        if not matches:
+            raise BackgroundActionUnavailable(
+                "This app does not expose the selected window through Accessibility."
+            )
+        matches.sort(key=lambda item: item[0])
+        if len(matches) > 1 and matches[0][0] == matches[1][0]:
+            raise BackgroundActionUnavailable(
+                "Multiple accessible windows match this selection. Move or resize the intended window."
+            )
+        return application, matches[0][1]
+
+    def _belongs(self, element, window):
+        if not element:
+            return False
+        status, pid = self.AX.AXUIElementGetPid(element, None)
+        if status != 0 or self.target is None or int(pid) != self.target.pid:
+            return False
+        owner = self._get(element, "AXWindow")
+        return element == window or owner == window
+
+    def _ancestors(self, element, window):
+        for _ in range(25):
+            if element is None or element == window or not self._belongs(element, window):
+                break
+            yield element
+            parent = self._get(element, "AXParent")
+            if parent == element:
+                break
+            element = parent
+
+    def _point(self, action):
+        if self.target is None:
+            raise BackgroundActionUnavailable("Select an application window first.")
+        width, height = self.capture_size
+        return (
+            self.target.x + action.x * self.target.width / width,
+            self.target.y + action.y * self.target.height / height,
+        )
+
+    def _hit(self, application, window, x, y):
+        status, item = self.AX.AXUIElementCopyElementAtPosition(application, x, y, None)
+        if status == 0 and self._belongs(item, window):
+            return item
+        # An overlapping foreground app may defeat hit testing. Search just the selected
+        # window's accessibility descendants, never the other application's controls.
+        stack = [(window, 0)]
+        best = None
+        score = (-1, -float("inf"))
+        examined = 0
+        while stack and examined < 400:
+            element, depth = stack.pop()
+            examined += 1
+            bounds = self._geometry(element)
+            if bounds:
+                left, top, width, height = bounds
+                if not (left <= x < left + width and top <= y < top + height):
+                    continue
+                rank = (depth, -(width * height))
+                if element != window and rank > score:
+                    score = rank
+                    best = element
+            if depth < 25:
+                children = self._get(element, "AXChildren") or []
+                stack.extend((child, depth + 1) for child in reversed(children[:100]))
+        if best is None or not self._belongs(best, window):
+            raise BackgroundActionUnavailable(
+                "This position has no accessible control in the selected app window."
+            )
+        return best
+
+    def _editable(self, element):
+        role = self._get(element, "AXRole")
+        return role in {"AXTextField", "AXTextArea", "AXComboBox", "AXSearchField"} and (
+            self._get(element, "AXSubrole") != "AXSecureTextField"
+            and (self._settable(element, "AXSelectedText") or self._settable(element, "AXValue"))
+        )
+
+    def _focused(self, application, window):
+        candidate = self.focused or self._get(application, "AXFocusedUIElement")
+        if not self._belongs(candidate, window) or not self._editable(candidate):
+            raise BackgroundActionUnavailable("Click an editable text field in the selected window first.")
+        return candidate
+
+    def _write(self, element, text):
+        if self.select_all:
+            old = self._get(element, "AXValue")
+            if isinstance(old, str) and self._settable(element, "AXSelectedTextRange"):
+                size = len(old.encode("utf-16-le")) // 2
+                selected = self.AX.AXValueCreate(self.AX.kAXValueCFRangeType, (0, size))
+                self._set(element, "AXSelectedTextRange", selected)
+            if self._settable(element, "AXValue") and self._set(element, "AXValue", text):
+                self.select_all = False
+                return
+        if self._settable(element, "AXSelectedText") and self._set(element, "AXSelectedText", text):
+            self.select_all = False
+            return
+        old = self._get(element, "AXValue")
+        # Avoid replacing a rich or nonempty document via AXValue.
+        if (
+            (old is None or old == "")
+            and self._settable(element, "AXValue")
+            and self._set(element, "AXValue", text)
+        ):
+            self.select_all = False
+            return
+        raise BackgroundActionUnavailable(
+            "This text control cannot accept background text through Accessibility."
+        )
+
+    def _perform(self, action: Action):
+        if action.action == "move":
+            self.cursor = (action.x, action.y)
+            return
+        application, window = self._ax_window()
+        if action.action in {"click", "double_click", "right_click", "scroll"}:
+            x, y = self._point(action)
+            self.cursor = (action.x, action.y)
+            item = self._hit(application, window, x, y)
+            candidates = list(self._ancestors(item, window))
+            if action.action == "scroll":
+                scrollbar_attr = (
+                    "AXHorizontalScrollBar"
+                    if action.direction in {"left", "right"}
+                    else "AXVerticalScrollBar"
+                )
+                for element in candidates:
+                    scrollbar = self._get(element, scrollbar_attr)
+                    if scrollbar and self._settable(scrollbar, "AXValue"):
+                        old = self._get(scrollbar, "AXValue")
+                        if isinstance(old, (int, float)):
+                            delta = (
+                                action.amount * 0.055 * (1 if action.direction in {"down", "right"} else -1)
+                            )
+                            if self._set(scrollbar, "AXValue", max(0, min(1, old + delta))):
+                                return
+                raise BackgroundActionUnavailable(
+                    "The selected view does not expose an accessible scrollbar."
+                )
+            if action.action == "right_click":
+                raise BackgroundActionUnavailable(
+                    "Background context menus are unavailable here. Use an accessible button or menu."
+                )
+            if action.action == "double_click":
+                raise BackgroundActionUnavailable(
+                    "Background double-click is unavailable here. Use the accessible control's normal press."
+                )
+            for element in candidates:
+                if self._editable(element):
+                    self.focused = element
+                    self.select_all = False
+                    return
+                if "AXPress" in self._actions(element):
+                    if self.AX.AXUIElementPerformAction(element, "AXPress") == 0:
+                        self.focused = None
+                        return
+                    raise BackgroundActionUnavailable(
+                        "The selected control rejected its accessibility press."
+                    )
+            raise BackgroundActionUnavailable("No accessible clickable control is available at that point.")
+        if action.action == "type":
+            self._write(self._focused(application, window), action.text or "")
+            return
+        if action.action == "key":
+            keys = action.keys or []
+            if keys in (["META", "A"], ["CTRL", "A"]):
+                self._focused(application, window)
+                self.select_all = True
+                return
+            if keys == ["ENTER"]:
+                element = self._focused(application, window)
+                if (
+                    "AXConfirm" in self._actions(element)
+                    and self.AX.AXUIElementPerformAction(element, "AXConfirm") == 0
+                ):
+                    return
+            raise BackgroundActionUnavailable(
+                "That shortcut is not supported in background mode. Use accessible controls instead."
+            )
+        raise BackgroundActionUnavailable(
+            "This input requires physical mouse control; background mode will not send it."
+        )
+
+    async def _execute(self, action: Action) -> None:
+        if action.action == "screenshot":
+            return
+        if action.action == "wait":
+            await asyncio.sleep(action.seconds)
+            return
+        await asyncio.to_thread(self._perform, action)
+        if action.mutates:
+            # Accessibility requests can return before the target window redraws.
+            await asyncio.sleep(0.35)
+
+    async def close(self) -> None:
+        self.reset_target()

@@ -30,6 +30,38 @@ const submittedJobs = new Set();
 let pendingFiles = [], sending = false, recognition = null, listening = false;
 const maxFileSize = 8 * 1024 * 1024;
 const maxTotalSize = 20 * 1024 * 1024;
+const compactSidebar = matchMedia("(max-width: 780px)");
+let desktopSidebarOpen = localStorage.getItem("zeno_sidebar_collapsed") !== "true";
+let mobileSidebarOpen = false;
+
+function renderSidebar() {
+  const sidebar = $("sidebar");
+  const modal = compactSidebar.matches && mobileSidebarOpen;
+  const open = compactSidebar.matches ? modal : desktopSidebarOpen;
+  sidebar.hidden = !open;
+  $("sidebar-scrim").classList.toggle("hidden", !modal);
+  $("page-main").inert = modal;
+  if (modal) {
+    sidebar.setAttribute("role", "dialog");
+    sidebar.setAttribute("aria-modal", "true");
+  } else {
+    sidebar.removeAttribute("role");
+    sidebar.removeAttribute("aria-modal");
+  }
+
+  const toggle = $("sidebar-toggle");
+  const label = open ? "Hide sidebar" : "Show sidebar";
+  toggle.setAttribute("aria-expanded", String(open));
+  toggle.setAttribute("aria-label", label);
+  toggle.title = label;
+}
+
+function closeMobileSidebar() {
+  if (!mobileSidebarOpen) return;
+  mobileSidebarOpen = false;
+  renderSidebar();
+  $("sidebar-toggle").focus();
+}
 
 function updateComposer() {
   const prompt = $("prompt");
@@ -218,7 +250,7 @@ async function selectChat(chatId) {
   turns = [];
   renderedThread = "";
   setDrawer(false);
-  $("history-dialog").close();
+  closeMobileSidebar();
   if (chatId) sessionStorage.setItem("zeno_chat", chatId);
   else sessionStorage.removeItem("zeno_chat");
   render();
@@ -242,9 +274,8 @@ function renderHistory() {
   if (key === renderedHistory) return;
   renderedHistory = key;
   $("history").replaceChildren();
-  if (!state.chats?.length) $("history").append(node("p", "No chats yet"));
   const chats = (state.chats || []).filter(chat => chat.title.toLowerCase().includes(query));
-  if (query && !chats.length) $("history").append(node("p", "No matching chats"));
+  if (!chats.length) $("history").append(node("p", query ? "No matching chats" : "No chats yet"));
   for (const chat of chats) {
     const row = node("div", undefined, "chat-row");
     row.classList.toggle("selected-chat", selectedChat === chat.id);
@@ -615,14 +646,38 @@ $("trash-open").addEventListener("click", () => {
   selectedChat = null;
   turns = [];
   setDrawer(false);
-  $("history-dialog").close();
+  closeMobileSidebar();
   sessionStorage.removeItem("zeno_chat");
   render();
   $("conversation").scrollTop = 0;
 });
 $("active-task").addEventListener("click", () => selectChat(state.current.chat_id));
-$("history-open").addEventListener("click", () => $("history-dialog").showModal());
-$("history-close").addEventListener("click", () => $("history-dialog").close());
+$("sidebar-toggle").addEventListener("click", () => {
+  if (compactSidebar.matches) {
+    mobileSidebarOpen = true;
+    renderSidebar();
+    $("sidebar-close").focus();
+  } else {
+    desktopSidebarOpen = !desktopSidebarOpen;
+    localStorage.setItem("zeno_sidebar_collapsed", String(!desktopSidebarOpen));
+    renderSidebar();
+  }
+});
+$("sidebar-close").addEventListener("click", closeMobileSidebar);
+$("sidebar-scrim").addEventListener("click", closeMobileSidebar);
+document.addEventListener("keydown", event => {
+  if (event.key === "Escape" && mobileSidebarOpen) {
+    event.preventDefault();
+    closeMobileSidebar();
+  }
+});
+compactSidebar.addEventListener("change", () => {
+  const hadFocus = $("sidebar").contains(document.activeElement);
+  mobileSidebarOpen = false;
+  renderSidebar();
+  if (hadFocus && $("sidebar").hidden) $("sidebar-toggle").focus();
+});
+renderSidebar();
 $("computer-toggle").addEventListener("click", () => setDrawer(!drawerOpen));
 $("computer-close").addEventListener("click", () => setDrawer(false));
 $("practice").addEventListener("click", async () => {
@@ -693,7 +748,7 @@ function renderMemory(data) {
   }
 }
 $("memory-open").addEventListener("click", async () => {
-  $("history-dialog").close();
+  closeMobileSidebar();
   try { renderMemory(await (await api("/api/memory")).json()); $("memory-dialog").showModal(); }
   catch (error) { toast(error.message); }
 });

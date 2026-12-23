@@ -9,15 +9,29 @@
 </head>
 <body>
   <div class="app-shell">
-    <main class="main">
+    <aside id="sidebar" class="sidebar" aria-label="Chats" hidden>
+      <div class="sidebar-header">
+        <h2>Chats</h2>
+        <button id="sidebar-close" class="button secondary icon-button" type="button" aria-label="Close sidebar">×</button>
+      </div>
+      <button id="new-task" class="button sidebar-create" type="button"><span aria-hidden="true">+</span> New chat</button>
+      <label class="history-search"><svg aria-hidden="true" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><circle cx="10.5" cy="10.5" r="6.5"/><path d="m16 16 4 4" stroke-linecap="round"/></svg><input id="chat-search" placeholder="Search chats" aria-label="Search chats" type="search"></label>
+      <div id="history" class="history"><p>No chats yet</p></div>
+      <div class="sidebar-footer">
+        <button id="trash-open" class="button secondary" type="button">Recently deleted <span id="trash-count" class="memory-indicator">0</span></button>
+        <button id="memory-open" class="button secondary" type="button">Memory <span id="memory-indicator" class="memory-indicator">On</span></button>
+      </div>
+    </aside>
+    <div id="sidebar-scrim" class="sidebar-scrim hidden" aria-hidden="true"></div>
+    <main id="page-main" class="main">
       <header class="topbar">
         <div class="topbar-title">
+          <button id="sidebar-toggle" class="button secondary sidebar-toggle" type="button" aria-label="Show sidebar" aria-expanded="false" aria-controls="sidebar" title="Show sidebar"><svg aria-hidden="true" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7"><rect x="3" y="4" width="18" height="16" rx="3"/><path d="M9 4v16"/></svg></button>
           <button id="home" class="brand" aria-label="Zeno home"><span class="brand-mark" aria-hidden="true">z</span>Zeno</button>
           <strong id="chat-title" class="hidden"></strong>
         </div>
         <div class="topbar-actions">
           <button id="active-task" class="button secondary hidden">Task running ↗</button>
-          <button id="history-open" class="button secondary toolbar-control" aria-label="Chat history" aria-haspopup="dialog" title="Chat history"><svg aria-hidden="true" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><path d="M3 12a9 9 0 1 1 2.6 6.4M3 12V6m0 6h6m3-5v5l3 2"/></svg><span>History</span></button>
           <button id="computer-toggle" class="button secondary computer-toggle" aria-expanded="false" aria-controls="computer-panel"><svg aria-hidden="true" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7"><rect x="3" y="4" width="18" height="13" rx="2"/><path d="M12 17v4m-4 0h8" stroke-linecap="round"/></svg><span>Computer</span></button>
           <div class="theme-switch" role="group" aria-label="Color theme">
             <button type="button" data-theme-choice="light" aria-label="Light theme" title="Light theme" aria-pressed="false">☀</button>
@@ -85,18 +99,6 @@
       </div>
     </main>
   </div>
-  <dialog id="history-dialog" class="history-dialog" aria-labelledby="history-heading">
-    <div class="history-heading"><h2 id="history-heading">Chat history</h2><button id="history-close" class="button secondary icon-button" aria-label="Close chat history">×</button></div>
-    <div class="history-tools">
-      <label class="history-search"><svg aria-hidden="true" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><circle cx="10.5" cy="10.5" r="6.5"/><path d="m16 16 4 4" stroke-linecap="round"/></svg><input id="chat-search" placeholder="Search chats" aria-label="Search chats" type="search" autofocus></label>
-      <button id="new-task" class="button secondary" type="button">+ New chat</button>
-    </div>
-    <div id="history" class="history"><p>No chats yet</p></div>
-    <div class="history-footer">
-      <button id="trash-open" class="button secondary">Recently deleted <span id="trash-count" class="memory-indicator">0</span></button>
-      <button id="memory-open" class="button secondary">Memory <span id="memory-indicator" class="memory-indicator">On</span></button>
-    </div>
-  </dialog>
   <dialog id="memory-dialog" class="memory-dialog">
     <div class="memory-heading"><div><h2>Memory</h2><p>Preferences Zeno remembers across chats.</p></div><button id="memory-close" class="button secondary icon-button" aria-label="Close memory">×</button></div>
     <label class="memory-toggle"><span>Use memory</span><input id="memory-enabled" type="checkbox"></label>

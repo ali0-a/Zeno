@@ -17,14 +17,16 @@ from pydantic import ValidationError
 from .attachments import MAX_FILES, attachment_content, save_attachments
 from .config import Settings
 from .desktop import BrowserDesktop, Desktop, DesktopError, NativeDesktop
+from .mac_background import BackgroundActionUnavailable, MacBackgroundDesktop
 from .memory import Memory, relevant_tasks
 from .provider import SYSTEM, ProviderError
-from .routing import explicit_personal_intent, explicit_web_intent
+from .routing import explicit_personal_intent, explicit_physical_cursor, explicit_web_intent
 from .schemas import (
     Action,
     BrowseAction,
     DesktopAppAction,
     Frame,
+    MacBackgroundAppAction,
     PersonalComputerRequest,
     PlanUpdate,
     RecallRequest,
@@ -315,6 +317,8 @@ class Engine:
                     self.desktop = await self.desktop_selector(self.default_backend)
             if self.desktop.unavailable:
                 raise ValueError("Restart the desktop after the uncertain action result.")
+            if isinstance(self.desktop, MacBackgroundDesktop):
+                self.desktop.reset_target()
             if request.chat_id and not self.chat_jobs(request.chat_id):
                 raise ValueError("This conversation does not exist.")
             job = Job(prompt=request.prompt, mode=request.mode, chat_id=request.chat_id or "")
@@ -393,7 +397,14 @@ class Engine:
                 if job.stop.is_set():
                     raise Halt
                 try:
-                    self.desktop = await self.desktop_selector("native")
+                    use_background = (
+                        sys.platform == "darwin"
+                        and self.settings.prefer_background
+                        and not explicit_physical_cursor(job.prompt)
+                    )
+                    self.desktop = await self.desktop_selector(
+                        "mac_background" if use_background else "native"
+                    )
                     job.environment = "personal"
                     job.used_computer = True
                     self.persist(job)
@@ -572,7 +583,9 @@ class Engine:
                     )
                     job.used_computer = True
                     job.environment = (
-                        "personal" if self.settings.backend == "native" else self.settings.backend
+                        "personal"
+                        if self.settings.backend in {"native", "mac_background"}
+                        else self.settings.backend
                     )
                     frame = await self.desktop.screenshot()
                     action.check_bounds(frame.width, frame.height)
@@ -609,8 +622,12 @@ class Engine:
                                 )
                             else:
                                 self.event(job, "action", f"Executing {action.action}.", action.public())
-                                await self.desktop.execute(action)
-                                result = "Action acknowledged. Inspect the fresh screenshot."
+                                try:
+                                    await self.desktop.execute(action)
+                                    result = "Action acknowledged. Inspect the fresh screenshot."
+                                except BackgroundActionUnavailable as error:
+                                    result = str(error) + " No physical mouse input was sent."
+                                    self.event(job, "observing", result)
                 elif name == "browser":
                     if not isinstance(self.desktop, BrowserDesktop):
                         result = "Browser tools are unavailable on this desktop. Use computer input."
@@ -666,12 +683,20 @@ class Engine:
                     )
                 elif name in {"mac_app", "windows_app"}:
                     expected_platform = "darwin" if name == "mac_app" else "win32"
-                    if not isinstance(self.desktop, NativeDesktop) or self.settings.backend != "native":
+                    if not isinstance(self.desktop, NativeDesktop) or self.settings.backend not in {
+                        "native",
+                        "mac_background",
+                    }:
                         result = "The personal desktop is not selected. Use the assigned environment."
                     elif sys.platform != expected_platform:
                         result = "This application tool is unavailable on the current operating system."
                     else:
-                        app_action = DesktopAppAction.model_validate(arguments)
+                        background = isinstance(self.desktop, MacBackgroundDesktop)
+                        app_action = (
+                            MacBackgroundAppAction.model_validate(arguments)
+                            if background
+                            else DesktopAppAction.model_validate(arguments)
+                        )
                         approved = True
                         if app_action.action == "open" and job.mode == "review":
                             approved = (
@@ -699,15 +724,22 @@ class Engine:
                                     + app_action.action
                                     + (f" {app_action.app}" if app_action.app else " applications"),
                                 )
-                                open_or_list = (
-                                    self.desktop.mac_app if name == "mac_app" else self.desktop.windows_app
-                                )
-                                result = json.dumps(
-                                    await open_or_list(
-                                        app_action.app if app_action.action == "open" else None
-                                    ),
-                                    ensure_ascii=False,
-                                )
+                                if background:
+                                    result = json.dumps(
+                                        await self.desktop.background_app(app_action), ensure_ascii=False
+                                    )
+                                else:
+                                    open_or_list = (
+                                        self.desktop.mac_app
+                                        if name == "mac_app"
+                                        else self.desktop.windows_app
+                                    )
+                                    result = json.dumps(
+                                        await open_or_list(
+                                            app_action.app if app_action.action == "open" else None
+                                        ),
+                                        ensure_ascii=False,
+                                    )
                 elif name == "recall_tasks":
                     lookup = RecallRequest.model_validate(arguments)
                     result = (

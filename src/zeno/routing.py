@@ -56,6 +56,8 @@ def explicit_personal_intent(prompt: str, prefer_dedicated: bool = False) -> boo
     prompt = prompt.strip()
     if _INFORMATIONAL.match(prompt):
         return False
+    if explicit_physical_cursor(prompt):
+        return True
     if prefer_dedicated:
         if _EXPLICIT_DEDICATED.search(prompt):
             return False
@@ -65,3 +67,20 @@ def explicit_personal_intent(prompt: str, prefer_dedicated: bool = False) -> boo
 
 def explicit_web_intent(prompt: str, prefer_dedicated: bool = False) -> bool:
     return bool(_WEB.search(prompt) and not explicit_personal_intent(prompt, prefer_dedicated))
+
+
+def explicit_physical_cursor(prompt: str) -> bool:
+    if re.search(
+        r"\b(?:do not|don't|never|without|avoid|not)\b[^.!?]{0,60}"
+        r"\b(?:physical|real|actual)\s+(?:mouse|cursor)\b",
+        prompt,
+        re.I,
+    ):
+        return False
+    return bool(
+        re.search(
+            r"\b(?:use|move|take over)\s+(?:my|the)\s+(?:physical|real|actual)\s+(?:mouse|cursor)\b",
+            prompt,
+            re.I,
+        )
+    )

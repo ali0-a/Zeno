@@ -14,11 +14,13 @@ macOS requires **Screen & System Audio Recording** and **Accessibility** permiss
 identified in the OS prompt. Enable those permissions in System Settings → Privacy & Security, then retry.
 If macOS requires reopening the host app, do so before retrying.
 
-Zeno can list and open installed applications, type text including Unicode, use macOS Command shortcuts,
-and operate the primary display. The desktop screenshot is normalized to mouse-coordinate resolution on
-Retina displays. Each visible interaction is evaluated against a fresh screenshot. Move the pointer to
-a screen corner to stop mouse or keyboard input, or use the dashboard Stop control.
-Each new task chooses its environment automatically.
+Mac tasks default to background mode. Zeno selects an app window and uses its Accessibility controls
+while you keep using your mouse and keyboard in another app. Its purple cursor is visible in the
+Computer panel. Screen capture and app control permissions are required, with app control listed under
+**System & App Protection Override** on newer macOS versions.
+
+For gestures or shortcuts that require physical input, explicitly ask Zeno to use your physical mouse.
+Use the dashboard Stop control to interrupt a task.
 
 ### Dedicated virtual computer on macOS
 

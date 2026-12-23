@@ -146,14 +146,21 @@ def create_app(settings: Settings | None = None, desktop=None, provider=None) ->
                 await desktop.close()
 
     app = FastAPI(title="Zeno", lifespan=lifespan, docs_url=None, redoc_url=None, openapi_url=None)
-    app.add_middleware(TrustedHostMiddleware, allowed_hosts=["localhost", "127.0.0.1", "testserver", "agent"])
+    allowed_hosts = ["localhost", "127.0.0.1", "testserver", "agent"]
+    if settings.dashboard_host:
+        allowed_hosts.append(settings.dashboard_host)
+    app.add_middleware(TrustedHostMiddleware, allowed_hosts=allowed_hosts)
 
     @app.middleware("http")
     async def guard(request: Request, call_next):
         if request.url.path.startswith("/api/"):
             token = request.headers.get("x-zeno-token", "")
-            if not secrets.compare_digest(token, settings.access_token):
-                return JSONResponse({"detail": "Connect using the private link shown in your terminal."}, 401)
+            if not secrets.compare_digest(token.encode(), settings.access_token.encode()):
+                return JSONResponse(
+                    {"detail": "Connect using the private link shown in your terminal."},
+                    status_code=401,
+                    headers={"Cache-Control": "no-store"},
+                )
         response = await call_next(request)
         response.headers["Cache-Control"] = "no-store"
         response.headers["X-Content-Type-Options"] = "nosniff"
@@ -174,6 +181,14 @@ def create_app(settings: Settings | None = None, desktop=None, provider=None) ->
     @app.get("/")
     async def index():
         return FileResponse(STATIC / "index.html")
+
+    @app.get("/manifest.webmanifest")
+    async def manifest():
+        return FileResponse(STATIC / "manifest.webmanifest", media_type="application/manifest+json")
+
+    @app.get("/service-worker.js")
+    async def service_worker():
+        return FileResponse(STATIC / "service-worker.js", media_type="text/javascript")
 
     @app.get("/fixture")
     async def fixture():

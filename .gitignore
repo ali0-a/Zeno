@@ -11,4 +11,5 @@ dist/
 *.egg-info/
 .worker-token
 .zeno-secrets/
+.zeno-vm/
 .DS_Store

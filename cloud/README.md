@@ -28,6 +28,10 @@ additional password in this setup: its loopback binding and authenticated SSH tu
 
 The desktop includes Firefox and Mousepad. Screenshots and input use the same 1280×800 virtual display.
 The OpenRouter key is passed only to `agent`. The desktop container receives a separate worker token.
+To use the same desktop from a local Zeno dashboard, tunnel the worker's loopback port
+(`ssh -N -L 8871:127.0.0.1:8001 your-user@your-vm`), then configure `ZENO_WORKER_URL=http://127.0.0.1:8871`,
+`ZENO_WORKER_TOKEN_FILE` pointing to a private copy of the desktop token, and
+`ZENO_DEFAULT_COMPUTER=dedicated` on your local host. The worker's cursor is independent of that host.
 Desktop home files and the browser profile persist in `desktop_home`; task summaries persist in
 `agent_data`. These are Docker volumes on your VM, not in GitHub.
 

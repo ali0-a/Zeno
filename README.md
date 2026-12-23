@@ -13,6 +13,7 @@ Zeno uses **Claude Haiku 5.5 through OpenRouter** (`anthropic/claude-haiku-5.5`)
 - Task plans, progress notes, and downloadable Markdown, text and CSV results.
 - Separate conversations with persisted follow-ups, completed task history, and editable preference memory.
 - A chat-first dashboard with the computer panel appearing when the agent uses its computer tools.
+- A separate virtual desktop option with its own cursor, keyboard, applications, and files.
 - Searchable, collapsible chat sidebar, light and dark themes, file attachments, and voice dictation.
 - An owned browser preview for development; a worker interface for a dedicated Linux desktop.
 - Native macOS and Windows controllers with app discovery, Unicode typing, automatic desktop selection,
@@ -90,6 +91,28 @@ identified by its permission prompt. After enabling these permissions, select **
 The agent can open installed applications, use Command shortcuts, and control the primary display. Use Stop
 in the dashboard or move the mouse to a screen corner to interrupt input. Native control and browser preview
 share the same chats and memory. The `local-agent` branch provides launchers for Mac and Windows.
+
+## Give Zeno its own computer
+
+On a Mac with hardware virtualization support, the `local-agent` branch can provision a separate Debian
+virtual machine using Lima. Run the launcher from the repository root:
+
+```sh
+sh local/start-virtual-desktop.sh
+```
+
+The dedicated desktop includes Chromium, Mousepad and a file manager. Its files and browser profile persist
+inside the VM. It has 2 virtual CPUs, 3 GiB of memory and a 16 GiB virtual disk. Host directories are not
+mounted inside it, and the OpenRouter key stays on the dashboard host.
+
+General tasks use Zeno's virtual computer by default. The Computer panel shows its independent purple cursor.
+When you explicitly ask for your Mac, Windows PC, existing browser session or local files, Zeno can select
+the personal desktop if enabled. That environment uses the host mouse and keyboard.
+
+On Windows or another host, connect to an authenticated Linux desktop worker using `ZENO_WORKER_URL`,
+`ZENO_WORKER_TOKEN_FILE` and `ZENO_DEFAULT_COMPUTER=dedicated` in `.env.local`. The
+`cloud-agent` branch provides the Linux worker deployment. Keep the worker connection on loopback or an
+authenticated private tunnel.
 
 ## Control your Windows PC
 

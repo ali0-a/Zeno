@@ -1,0 +1,42 @@
+services:
+  desktop:
+    build:
+      context: .
+      dockerfile: cloud/Dockerfile.desktop
+    environment:
+      ZENO_WORKER_TOKEN_FILE: /run/secrets/desktop_token
+    secrets: [desktop_token]
+    shm_size: 1gb
+    ports:
+      - "127.0.0.1:6080:6080"
+      - "127.0.0.1:8001:8001"
+    volumes:
+      - desktop_home:/home/zeno
+    healthcheck:
+      test: ["CMD", "python", "-c", "import os,urllib.request; t=open(os.environ['ZENO_WORKER_TOKEN_FILE']).read().strip(); r=urllib.request.Request('http://127.0.0.1:8001/screen',headers={'Authorization':'Bearer '+t}); urllib.request.urlopen(r,timeout=5).close()"]
+      interval: 5s
+      timeout: 8s
+      retries: 20
+  agent:
+    build:
+      context: .
+      dockerfile: cloud/Dockerfile.agent
+    env_file: .env.local
+    environment:
+      ZENO_BACKEND: remote
+      ZENO_WORKER_URL: http://desktop:8001
+      ZENO_WORKER_TOKEN_FILE: /run/secrets/desktop_token
+    secrets: [desktop_token]
+    ports:
+      - "127.0.0.1:8000:8000"
+    volumes:
+      - agent_data:/app/data
+    depends_on:
+      desktop:
+        condition: service_healthy
+secrets:
+  desktop_token:
+    file: .zeno-secrets/desktop-token
+volumes:
+  desktop_home:
+  agent_data:

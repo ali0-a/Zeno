@@ -1,5 +1,11 @@
 #!/bin/sh
 set -eu
+cd "$HOME"
+export XDG_SESSION_TYPE=x11
+export XAUTHORITY="$HOME/.Xauthority"
+umask 077
+touch "$XAUTHORITY"
+xauth -f "$XAUTHORITY" add "$DISPLAY" . "$(mcookie)"
 pids=""
 cleanup() {
   for pid in $pids; do kill "$pid" 2>/dev/null || true; done
@@ -7,7 +13,7 @@ cleanup() {
 }
 trap cleanup EXIT
 trap 'exit 0' INT TERM
-Xvfb :99 -screen 0 1280x800x24 -nolisten tcp -ac &
+Xvfb :99 -screen 0 1280x800x24 -nolisten tcp -auth "$XAUTHORITY" &
 pids="$pids $!"
 ready=0
 for attempt in $(seq 1 40); do

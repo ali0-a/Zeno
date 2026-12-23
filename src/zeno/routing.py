@@ -17,8 +17,9 @@ _APP = re.compile(
     re.I,
 )
 _PERSONAL = re.compile(
-    r"\b(?:my|this|the current|the existing)\s+(?:mac(?:book)?|windows(?: (?:pc|computer|desktop|laptop))?|"
-    r"computer|pc|laptop|desktop|screen|mouse|keyboard|"
+    r"\b(?:my|this|the current|the existing)\s+(?:(?:own|actual|personal)\s+)?"
+    r"(?:mac(?:book)?|windows(?: (?:pc|computer|desktop|laptop))?|"
+    r"computer|pc|laptop|desktop|machine|screen|mouse|keyboard|"
     r"browser|chrome|safari|downloads(?: folder)?|documents(?: folder)?|local files|files|installed apps?)\b"
     r"|\b(?:on|in)\s+(?:the\s+)?(?:finder|file explorer|windows explorer|notepad|textedit|apple notes|"
     r"system settings|windows settings|calculator|terminal|powershell|command prompt)\b"
@@ -27,21 +28,40 @@ _PERSONAL = re.compile(
 )
 _ACTION = re.compile(
     r"\b(?:open|launch|start|use|create|write|save|edit|find|search|read|move|click|scroll|type|organize|"
-    r"rename|copy|check|show|change|set|switch|close|send|research|download|delete|install|make|control)\b",
+    r"rename|copy|check|show|look|inspect|review|view|list|change|set|switch|close|send|research|"
+    r"download|delete|install|make|control)\b",
     re.I,
 )
 _WEB = re.compile(
     r"https?://|\b(?:wikipedia|research online|search the web|search online|visit (?:a|the) website)\b", re.I
 )
+_HOST_REFERENCE = re.compile(
+    r"\b(?:my|this|the current|the existing|the host)\s+(?:(?:own|actual|personal)\s+)?"
+    r"(?:mac(?:book)?|windows(?: (?:pc|computer|desktop|laptop))?|"
+    r"computer|pc|laptop|desktop|machine|screen|mouse|keyboard|"
+    r"browser|chrome|safari|downloads(?: folder)?|documents(?: folder)?|local files|files|installed apps?)\b"
+    r"|\b(?:on|using|from)\s+(?:my\s+|the\s+)?(?:macos|windows|personal computer|host computer)\b"
+    r"|(?:/Users/|[A-Za-z]:[\\/])",
+    re.I,
+)
+_EXPLICIT_DEDICATED = re.compile(
+    r"\b(?:your|zeno(?:'s)?|the dedicated|the virtual)\s+(?:(?:own|virtual|dedicated)\s+)*"
+    r"(?:computer|desktop|virtual machine|vm)\b",
+    re.I,
+)
 
 
-def explicit_personal_intent(prompt: str) -> bool:
+def explicit_personal_intent(prompt: str, prefer_dedicated: bool = False) -> bool:
     """Resolve unambiguous local app/device requests without relying on a model's tool choice."""
     prompt = prompt.strip()
     if _INFORMATIONAL.match(prompt):
         return False
+    if prefer_dedicated:
+        if _EXPLICIT_DEDICATED.search(prompt):
+            return False
+        return bool(_HOST_REFERENCE.search(prompt) and _ACTION.search(prompt))
     return bool(_APP.search(prompt) or (_PERSONAL.search(prompt) and _ACTION.search(prompt)))
 
 
-def explicit_web_intent(prompt: str) -> bool:
-    return bool(_WEB.search(prompt) and not explicit_personal_intent(prompt))
+def explicit_web_intent(prompt: str, prefer_dedicated: bool = False) -> bool:
+    return bool(_WEB.search(prompt) and not explicit_personal_intent(prompt, prefer_dedicated))

@@ -20,6 +20,18 @@ Retina displays. Each visible interaction is evaluated against a fresh screensho
 a screen corner to stop mouse or keyboard input, or use the dashboard Stop control.
 Each new task chooses its environment automatically.
 
+### Dedicated virtual computer on macOS
+
+Run `sh local/start-virtual-desktop.sh` from the repository root. The launcher installs a verified Lima
+release locally if needed, creates a Debian VM and sets up its private desktop worker. The VM has 2 virtual
+CPUs, 3 GiB of RAM, and a 16 GiB virtual disk. It uses its own Chromium browser, editor, files, mouse and
+keyboard. Your physical cursor is available while Zeno works in the virtual computer.
+
+The virtual desktop becomes the default for general tasks. Ask explicitly for your Mac or local files
+when you want native control. Click **Zeno’s computer** to view its independent cursor. To reopen the
+VM after a restart, run the same launcher. To stop it, use
+`LIMA_HOME="$HOME/.zeno-lima" limactl stop zeno` (use the local Lima binary if the launcher downloaded it).
+
 ## Windows
 
 Run Zeno on the Windows 11 computer you want it to control. It automatically selects the signed-in
@@ -44,6 +56,8 @@ Copy-Item .env.example .env.local
 ```
 
 Open Chrome to use the dashboard, including the microphone button for dictation and attachment uploads.
+For an independent virtual cursor on Windows, configure a private Linux worker from the `cloud-agent`
+branch with `ZENO_DEFAULT_COMPUTER=dedicated`, `ZENO_WORKER_URL` and `ZENO_WORKER_TOKEN_FILE`.
 Autonomous mode is the default. Select **Review each action** to confirm inputs manually.
 Ask "Open Notepad on my Windows PC and type a short note" to test your native desktop, or ask for
 web research to use the isolated browser. Zeno lists and opens installed Start menu apps, supports

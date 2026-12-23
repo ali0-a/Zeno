@@ -1,0 +1,25 @@
+minimumLimaVersion: 2.0.0
+base:
+- template:_images/debian-13
+vmType: vz
+cpus: 2
+memory: 3GiB
+disk: 16GiB
+mounts: []
+containerd:
+  system: false
+  user: false
+user:
+  name: zeno
+  comment: Zeno virtual desktop
+  home: /home/zeno
+portForwards:
+- guestIP: 127.0.0.1
+  guestPort: 8001
+  hostIP: 127.0.0.1
+  hostPort: 8871
+- guestIP: 0.0.0.0
+  guestIPMustBeZero: false
+  proto: any
+  guestPortRange: [1, 65535]
+  ignore: true

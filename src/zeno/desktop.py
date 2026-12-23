@@ -12,7 +12,7 @@ from pathlib import Path
 from urllib.parse import quote_plus, urlparse
 
 import httpx
-from PIL import Image, ImageChops, ImageStat
+from PIL import Image, ImageChops, ImageDraw, ImageStat
 
 from . import windows
 from .schemas import Action, BrowseAction, Frame
@@ -39,6 +39,7 @@ class Desktop:
     def __init__(self):
         self.lock = asyncio.Lock()
         self.unavailable = False
+        self.cursor: tuple[int, int] | None = None
 
     async def start(self) -> None:
         pass
@@ -109,6 +110,7 @@ class BrowserDesktop(Desktop):
     def _select_popup(self, page):
         self.page = page
         self.address = None
+        self.cursor = None
 
     async def info(self) -> dict:
         tabs = []
@@ -361,6 +363,10 @@ class BrowserDesktop(Desktop):
             await asyncio.sleep(action.seconds)
         elif action.mutates:
             await asyncio.sleep(0.2)
+        if action.action == "drag":
+            self.cursor = (action.end_x, action.end_y)
+        elif action.action in {"click", "double_click", "right_click", "move", "scroll"}:
+            self.cursor = (action.x, action.y)
 
     async def close(self) -> None:
         if hasattr(self, "browser"):
@@ -440,6 +446,12 @@ class NativeDesktop(Desktop):
                 # the primary Windows display even at high resolutions.
                 image.thumbnail((1920, 1920), Image.Resampling.LANCZOS)
                 self._windows_screen = (width, height, image.width, image.height)
+            if hasattr(self.gui, "position"):
+                cursor_x, cursor_y = self.gui.position()
+                self.cursor = (
+                    int(cursor_x * image.width / width),
+                    int(cursor_y * image.height / height),
+                )
             buffer = io.BytesIO()
             image.save(buffer, format="PNG")
             return decode_frame(buffer.getvalue())
@@ -626,7 +638,7 @@ class NativeDesktop(Desktop):
 
 
 class RemoteDesktop(Desktop):
-    name = "Cloud desktop"
+    name = "Dedicated virtual computer"
 
     def __init__(self, url: str, token: str):
         super().__init__()
@@ -646,7 +658,15 @@ class RemoteDesktop(Desktop):
         try:
             response = await self.client.get("screen")
             response.raise_for_status()
-            return decode_frame(response.content)
+            frame = decode_frame(response.content)
+            self.cursor = None
+            try:
+                x, y = int(response.headers["x-zeno-cursor-x"]), int(response.headers["x-zeno-cursor-y"])
+                if 0 <= x < frame.width and 0 <= y < frame.height:
+                    self.cursor = (x, y)
+            except (KeyError, ValueError):
+                pass
+            return frame
         except (httpx.HTTPError, OSError, ValueError):
             raise DesktopError("Desktop screenshot unavailable. Check the worker connection.") from None
 
@@ -663,3 +683,25 @@ class RemoteDesktop(Desktop):
 
     async def close(self) -> None:
         await self.client.aclose()
+
+
+def preview_with_cursor(frame: Frame, cursor: tuple[int, int] | None) -> bytes:
+    if cursor is None or not (0 <= cursor[0] < frame.width and 0 <= cursor[1] < frame.height):
+        return frame.png
+    x, y = cursor
+    with Image.open(io.BytesIO(frame.png)) as source:
+        image = source.convert("RGB")
+    draw = ImageDraw.Draw(image)
+    points = [
+        (x, y),
+        (x, y + 23),
+        (x + 6, y + 17),
+        (x + 12, y + 29),
+        (x + 17, y + 26),
+        (x + 11, y + 15),
+        (x + 23, y + 15),
+    ]
+    draw.polygon(points, fill="#6d46cc", outline="white", width=2)
+    output = io.BytesIO()
+    image.save(output, "PNG")
+    return output.getvalue()

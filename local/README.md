@@ -63,8 +63,8 @@ branch with `ZENO_DEFAULT_COMPUTER=dedicated`, `ZENO_WORKER_URL` and `ZENO_WORKE
 Autonomous mode is the default. Select **Review each action** to confirm inputs manually.
 Ask "Use the open Notepad window on my Windows PC and type a short note" to try background control.
 It captures that window and uses Windows UI Automation for supported clicks, text entry, and scrolling.
-The purple cursor is visible in the Computer panel. The window must be open and restored. If keeping
-focus in your current app matters, open the target window yourself before starting the task.
+The purple cursor is visible in the Computer panel. Keep the target window open and restored.
+Some Windows controls and app launches can bring the target to the foreground.
 Web research uses the isolated browser. For gestures or shortcuts that need physical input, explicitly
 ask Zeno to use your physical mouse. The physical controller uses the primary display.
 Keep Windows signed in and unlocked.

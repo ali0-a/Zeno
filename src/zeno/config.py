@@ -39,13 +39,15 @@ class Settings:
         token_file = values.get("ZENO_WORKER_TOKEN_FILE")
         if token_file:
             token = Path(token_file).read_text().strip()
+        control_variable = {"darwin": "ZENO_MAC_CONTROL", "win32": "ZENO_WINDOWS_CONTROL"}.get(sys.platform)
         return cls(
             api_key=key,
             model=values.get("ZENO_MODEL") or MODEL,
             backend=values.get("ZENO_BACKEND") or "browser",
             prefer_dedicated=values.get("ZENO_DEFAULT_COMPUTER") == "dedicated",
-            prefer_background=sys.platform == "darwin"
-            and values.get("ZENO_MAC_CONTROL", "background") == "background",
+            prefer_background=bool(
+                control_variable and values.get(control_variable, "background") == "background"
+            ),
             data_dir=Path(values.get("ZENO_DATA_DIR") or "data"),
             worker_url=values.get("ZENO_WORKER_URL") or "http://127.0.0.1:8001",
             worker_token=token,

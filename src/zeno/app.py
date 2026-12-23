@@ -19,6 +19,7 @@ from .engine import ACTIVE, Engine
 from .mac_background import MacBackgroundDesktop
 from .provider import OpenRouter
 from .schemas import Action, Preference, TaskRequest
+from .windows_background import WindowsBackgroundDesktop
 
 STATIC = Path(__file__).parent / "static"
 
@@ -36,7 +37,7 @@ class MemoryToggle(BaseModel):
 
 class DesktopTarget(BaseModel):
     model_config = ConfigDict(extra="forbid")
-    backend: Literal["browser", "native", "remote", "mac_background"]
+    backend: Literal["browser", "native", "remote", "mac_background", "windows_background"]
 
 
 def create_app(settings: Settings | None = None, desktop=None, provider=None) -> FastAPI:
@@ -57,6 +58,8 @@ def create_app(settings: Settings | None = None, desktop=None, provider=None) ->
                 candidate = NativeDesktop()
             elif backend == "mac_background":
                 candidate = MacBackgroundDesktop()
+            elif backend == "windows_background":
+                candidate = WindowsBackgroundDesktop()
             else:
                 candidate = RemoteDesktop(settings.worker_url, settings.worker_token)
         try:
@@ -68,7 +71,7 @@ def create_app(settings: Settings | None = None, desktop=None, provider=None) ->
                         "and Screen & System Audio Recording for Zeno "
                         "in macOS System Settings → Privacy & Security."
                     )
-            if isinstance(candidate, MacBackgroundDesktop):
+            if isinstance(candidate, (MacBackgroundDesktop, WindowsBackgroundDesktop)):
                 candidate.reset_target()
             if backend not in desktop_cache:
                 await candidate.start()
@@ -98,10 +101,12 @@ def create_app(settings: Settings | None = None, desktop=None, provider=None) ->
                 desktop = NativeDesktop()
             elif settings.backend == "mac_background":
                 desktop = MacBackgroundDesktop()
+            elif settings.backend == "windows_background":
+                desktop = WindowsBackgroundDesktop()
             elif settings.backend == "remote":
                 desktop = RemoteDesktop(settings.worker_url, settings.worker_token)
             else:
-                raise ValueError("ZENO_BACKEND must be browser, remote, native or mac_background.")
+                raise ValueError("Unknown Zeno backend.")
         try:
             try:
                 await desktop.start()
@@ -214,7 +219,7 @@ def create_app(settings: Settings | None = None, desktop=None, provider=None) ->
             frame = await desktop.screenshot()
         except Exception:
             raise HTTPException(503, "Desktop screenshot unavailable.") from None
-        if isinstance(desktop, (BrowserDesktop, RemoteDesktop, MacBackgroundDesktop)):
+        if desktop.background or isinstance(desktop, (BrowserDesktop, RemoteDesktop)):
             return Response(preview_with_cursor(frame, desktop.cursor), media_type="image/png")
         return Response(frame.png, media_type="image/png")
 

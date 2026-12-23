@@ -27,8 +27,14 @@ def test_explicit_physical_cursor_request():
     assert explicit_physical_cursor("Use my physical mouse for this task.")
 
 
-async def test_mac_background_default_and_explicit_physical_override(tmp_path, monkeypatch):
-    monkeypatch.setattr("zeno.engine.sys.platform", "darwin")
+@pytest.mark.parametrize(
+    "platform,device,backend",
+    [("darwin", "Mac", "mac_background"), ("win32", "Windows PC", "windows_background")],
+)
+async def test_background_default_and_explicit_physical_override(
+    tmp_path, monkeypatch, platform, device, backend
+):
+    monkeypatch.setattr("zeno.engine.sys.platform", platform)
     settings = Settings(data_dir=tmp_path, backend="remote", allow_native=True, prefer_background=True)
     desktop = FakeDesktop()
     targets = []
@@ -44,12 +50,12 @@ async def test_mac_background_default_and_explicit_physical_override(tmp_path, m
         ScriptProvider(finished("Background."), finished("Physical.")),
         desktop_selector=select,
     )
-    await engine.start(TaskRequest(prompt="On my Mac, open Calculator. Do not use my physical mouse."))
+    await engine.start(TaskRequest(prompt=f"On my {device}, open Calculator. Do not use my physical mouse."))
     await engine.runner
-    assert targets == ["mac_background"]
-    await engine.start(TaskRequest(prompt="On my Mac, use my physical mouse."))
+    assert targets == [backend]
+    await engine.start(TaskRequest(prompt=f"On my {device}, use my physical mouse."))
     await engine.runner
-    assert targets == ["mac_background", "remote", "native"]
+    assert targets == [backend, "remote", "native"]
 
 
 def test_background_click_uses_window_local_coords_and_accessibility_only(monkeypatch):

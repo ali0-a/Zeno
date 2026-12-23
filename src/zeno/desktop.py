@@ -22,6 +22,10 @@ class DesktopError(RuntimeError):
     pass
 
 
+class BackgroundActionUnavailable(DesktopError):
+    """The selected window cannot handle this action in the background."""
+
+
 def decode_frame(png: bytes) -> Frame:
     if len(png) > 12 * 1024 * 1024:
         raise DesktopError("Screenshot exceeds the 12 MB limit.")
@@ -35,6 +39,7 @@ def decode_frame(png: bytes) -> Frame:
 
 class Desktop:
     name = "Computer"
+    background = False
 
     def __init__(self):
         self.lock = asyncio.Lock()

@@ -14,6 +14,7 @@ from urllib.parse import quote_plus, urlparse
 import httpx
 from PIL import Image, ImageChops, ImageStat
 
+from . import windows
 from .schemas import Action, BrowseAction, Frame
 
 
@@ -286,7 +287,8 @@ class BrowserDesktop(Desktop):
             await download.delete()
             raise ValueError("Download exceeds the 25 MB limit.")
         safe_name = "".join(c for c in Path(download.suggested_filename).name if c.isalnum() or c in " ._-")
-        filename = f"{uuid.uuid4().hex[:8]}-{safe_name[:100] or 'download'}"
+        safe_name = safe_name[:100].rstrip(" .")
+        filename = f"{uuid.uuid4().hex[:8]}-{safe_name or 'download'}"
         artifact_dir.mkdir(parents=True, exist_ok=True, mode=0o700)
         await download.save_as(artifact_dir / filename)
         await download.delete()
@@ -403,9 +405,7 @@ class NativeDesktop(Desktop):
                 ]
                 raise DesktopError("macOS permission required: " + ", ".join(missing) + ".")
         if sys.platform == "win32":
-            import ctypes
-
-            ctypes.windll.shcore.SetProcessDpiAwareness(2)
+            windows.configure_dpi()
         try:
             import pyautogui
         except ImportError:
@@ -414,27 +414,46 @@ class NativeDesktop(Desktop):
         self.gui = pyautogui
         self.gui.FAILSAFE = True
         self.gui.PAUSE = 0.12
-        self.name = {"darwin": "Your Mac", "win32": "Windows desktop", "linux": "Linux desktop"}[sys.platform]
+        self.name = {"darwin": "Your Mac", "win32": "Your Windows PC", "linux": "Linux desktop"}[sys.platform]
         await self.screenshot()
 
     async def _capture(self) -> Frame:
         def capture():
+            if sys.platform == "win32":
+                try:
+                    windows.require_interactive_desktop()
+                except OSError as error:
+                    raise DesktopError(str(error)) from None
             image = self.gui.screenshot()
             width, height = self.gui.size()
-            if sys.platform == "darwin" and image.size != (width, height):
+            if sys.platform in {"darwin", "win32"} and image.size != (width, height):
                 scale_x, scale_y = image.width / width, image.height / height
                 if abs(scale_x - scale_y) > 0.03 or min(scale_x, scale_y) < 0.95:
-                    raise DesktopError("Use one primary Mac display with matching screenshot coordinates.")
+                    raise DesktopError("Use one primary display with matching screenshot coordinates.")
                 image = image.resize((width, height), Image.Resampling.LANCZOS)
             if image.size != (width, height):
                 raise DesktopError(
                     "Display scaling does not match screenshot coordinates. Use one primary display."
                 )
+            if sys.platform == "win32":
+                # Present a readable screenshot to the model, keeping coordinates in sync with
+                # the primary Windows display even at high resolutions.
+                image.thumbnail((1920, 1920), Image.Resampling.LANCZOS)
+                self._windows_screen = (width, height, image.width, image.height)
             buffer = io.BytesIO()
             image.save(buffer, format="PNG")
             return decode_frame(buffer.getvalue())
 
         return await asyncio.to_thread(capture)
+
+    def input_position(self, x: int, y: int) -> tuple[int, int]:
+        if sys.platform != "win32" or not hasattr(self, "_windows_screen"):
+            return x, y
+        width, height, image_width, image_height = self._windows_screen
+        return (
+            min(width - 1, int((x + 0.5) * width / image_width)),
+            min(height - 1, int((y + 0.5) * height / image_height)),
+        )
 
     @staticmethod
     def same_screen(before: Frame, after: Frame) -> bool:
@@ -506,28 +525,65 @@ class NativeDesktop(Desktop):
             await asyncio.sleep(1.0)
             return {"opened": match.stem}
 
+    async def windows_app(self, app: str | None = None) -> dict:
+        if sys.platform != "win32":
+            raise DesktopError("Direct Windows app launch requires a Windows desktop.")
+        async with self.lock:
+            try:
+                applications = await asyncio.to_thread(windows.installed_apps)
+                if app is None:
+                    return {"applications": sorted(name for name, _ in applications.values())[:300]}
+                match = applications.get(app.strip().casefold())
+                if not match:
+                    return {"error": "App not found in Start. List applications and use their exact names."}
+                self.gui.failSafeCheck()
+                await asyncio.to_thread(windows.require_interactive_desktop)
+                await asyncio.to_thread(windows.launch_app, match[1])
+            except (subprocess.SubprocessError, OSError, ValueError):
+                return {"error": "Windows could not query or open that Start menu application."}
+            except self.gui.FailSafeException:
+                raise DesktopError("Emergency stop: mouse moved to a screen corner.") from None
+            await asyncio.sleep(1.0)
+            return {"opened": match[0]}
+
     async def _execute(self, action: Action) -> None:
         def perform():
             gui = self.gui
             gui.failSafeCheck()
-            if action.action == "click":
-                gui.click(action.x, action.y)
-            elif action.action == "double_click":
-                gui.doubleClick(action.x, action.y, interval=0.12)
-            elif action.action == "right_click":
-                gui.click(action.x, action.y, button="right")
-            elif action.action == "move":
-                gui.moveTo(action.x, action.y, duration=0.15)
-            elif action.action == "drag":
-                gui.moveTo(action.x, action.y)
+            if sys.platform == "win32":
                 try:
-                    gui.dragTo(action.end_x, action.end_y, duration=0.5)
+                    windows.require_interactive_desktop()
+                except OSError as error:
+                    raise DesktopError(str(error)) from None
+            x, y = (
+                self.input_position(action.x, action.y)
+                if action.x is not None and action.y is not None
+                else (None, None)
+            )
+            if action.action == "click":
+                gui.click(x, y)
+            elif action.action == "double_click":
+                gui.doubleClick(x, y, interval=0.12)
+            elif action.action == "right_click":
+                gui.click(x, y, button="right")
+            elif action.action == "move":
+                gui.moveTo(x, y, duration=0.15)
+            elif action.action == "drag":
+                gui.moveTo(x, y)
+                end_x, end_y = self.input_position(action.end_x, action.end_y)
+                try:
+                    gui.dragTo(end_x, end_y, duration=0.5)
                 finally:
                     gui.mouseUp()
             elif action.action == "type":
                 text = action.text or ""
                 if sys.platform == "darwin":
                     self._type_mac(text)
+                elif sys.platform == "win32":
+                    try:
+                        windows.send_unicode(text, gui)
+                    except OSError as error:
+                        raise DesktopError(str(error)) from None
                 elif not text.isascii():
                     raise ValueError(
                         "Native typing currently supports ASCII; enter other characters manually."
@@ -543,10 +599,17 @@ class NativeDesktop(Desktop):
                 }
                 gui.hotkey(*(mapping.get(key, key.lower()) for key in action.keys or []))
             elif action.action == "scroll":
-                gui.moveTo(action.x, action.y)
+                gui.moveTo(x, y)
                 direction = action.direction
                 if direction in {"left", "right"}:
-                    gui.hscroll(action.amount if direction == "right" else -action.amount)
+                    clicks = action.amount if direction == "right" else -action.amount
+                    if sys.platform == "win32":
+                        try:
+                            windows.scroll_horizontal(clicks)
+                        except OSError as error:
+                            raise DesktopError(str(error)) from None
+                    else:
+                        gui.hscroll(clicks)
                 else:
                     gui.scroll(action.amount if direction == "up" else -action.amount)
 

@@ -7,7 +7,7 @@ Zeno uses **Claude Haiku 5.5 through OpenRouter** (`anthropic/claude-haiku-5.5`)
 
 - A working dashboard with task entry, live screenshots, action history and manual takeover.
 - A screenshot → model tool call → validated mouse/keyboard action → screenshot loop.
-- Review mode (approve each input) and opt-in autonomous mode, one task at a time.
+- Autonomous mode by default, with optional review of each action, one task at a time.
 - Pause, resume, stop, user questions, configurable task limits (80 turns / 15 minutes by default).
 - Direct browser navigation, web search, reading visible page text and links, multiple tabs, and downloads.
 - Task plans, progress notes, and downloadable Markdown, text and CSV results.
@@ -15,7 +15,8 @@ Zeno uses **Claude Haiku 5.5 through OpenRouter** (`anthropic/claude-haiku-5.5`)
 - A chat-first dashboard with the computer panel appearing when the agent uses its computer tools.
 - Searchable, collapsible chat sidebar, light and dark themes, file attachments, and voice dictation.
 - An owned browser preview for development; a worker interface for a dedicated Linux desktop.
-- A native Mac and Windows controller, enabled only with an explicit launch flag.
+- Native macOS and Windows controllers with app discovery, Unicode typing, automatic desktop selection,
+  and screenshot-aligned mouse coordinates.
 
 This is an early, single-user prototype. Scheduling, multi-user accounts,
 automatic VM provisioning and production deployment are future milestones. Cloud hosting is not
@@ -58,8 +59,8 @@ Open the **private dashboard link printed in the terminal**. Its temporary sessi
 access to the computer controls; it is different from your AI API key. A new launch changes it.
 Keep the dashboard bound to loopback. Close Zeno with Ctrl+C in its terminal.
 
-Select **Try a practice task**, then send the suggested prompt. Start in review mode, or select
-**Act autonomously** for the isolated practice form. Check the saved receipt in the computer view.
+Select **Try a practice task**, then send the suggested prompt. Autonomous mode runs routine inputs
+automatically. Select **Review each action** if you want to confirm inputs. Check the saved receipt in the computer view.
 The practice note lives only in its browser tab. This is an observable test, not a persistent document.
 
 The browser preview uses a fresh Chromium context per application launch. For autonomous research, ask
@@ -90,6 +91,22 @@ The agent can open installed applications, use Command shortcuts, and control th
 in the dashboard or move the mouse to a screen corner to interrupt input. Native control and browser preview
 share the same chats and memory. The `local-agent` branch provides launchers for Mac and Windows.
 
+## Control your Windows PC
+
+Run Zeno on your own Windows 11 PC while signed in. Install Python 3.12 or newer, switch to the
+`local-agent` branch and start from PowerShell:
+
+```powershell
+.\local\start.ps1
+```
+
+Set `OPENROUTER_API_KEY` in the local `.env.local` file when prompted, then run the launcher again.
+Open the private dashboard link in Chrome. Browser tasks run in an isolated Chromium session;
+requests such as "Open Notepad", "Open Chrome", or "Organize my Downloads folder" select the Windows
+desktop automatically. Zeno can open Start menu apps, send Windows-key shortcuts, and type Unicode text.
+Keep Windows signed in and unlocked, using its primary display. Native input uses the normal user's
+permissions, so secure UAC and sign-in screens are outside the controller's scope.
+
 ## Control and data
 
 Start a new chat to keep distinct tasks separate, or reply in an existing chat to continue its context.
@@ -110,9 +127,10 @@ within 14 days. Zeno permanently removes expired chat records and their task fil
 cleanup while the server is running. Deleted chats are excluded from recall and chat history immediately.
 Separately saved preferences can be managed in Memory.
 
-In **review mode**, Zeno waits for approval before every input. In **autonomous mode**, it relies
-on the model to ask before consequential actions. Those model instructions are not a dependable
-security barrier: use review mode when every input needs human authorization.
+In **autonomous mode**, Zeno performs routine inputs independently and asks for clarification or
+approval for consequential actions. In **review mode**, Zeno waits for approval before each input.
+Select **Continue autonomously** during a routine review prompt to finish the current task without repeated
+input approvals. Use review mode when every input needs human authorization.
 
 Pause before clicking the live screen or using its typing controls. Resume replans from a fresh
 screenshot, discarding a plan made before takeover. Stop blocks future input and cancels an outstanding
@@ -123,8 +141,8 @@ Screenshots, uploaded document text, uploaded images and task context go through
 in the agent process. The cloud desktop worker receives only its own control token. Runtime history
 is stored in `data/tasks.jsonl` with typed action text redacted; prompts and final answers can still
 contain private information. Runtime data, API keys and browser downloads are excluded from Git.
-Task files stay under `data/artifacts/`. Mac native typing supports Unicode, while Windows and Linux native
-typing currently support ASCII. Native input targets the primary display.
+Task files stay under `data/artifacts/`. Mac and Windows native typing support Unicode. Linux native
+typing currently supports ASCII. Native input targets the primary display.
 
 ## Verify
 

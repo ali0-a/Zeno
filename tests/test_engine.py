@@ -14,7 +14,7 @@ def engine(tmp_path, *messages, **settings):
 
 async def test_review_requires_approval_before_actual_input(tmp_path):
     subject = engine(tmp_path, call({"action": "click", "x": 100, "y": 120}), finished())
-    job = await subject.start(TaskRequest(prompt="Click the button"))
+    job = await subject.start(TaskRequest(prompt="Click the button", mode="review"))
     await until(lambda: job.pending is not None)
     assert not subject.desktop.actions
     subject.decide(job, "approve")
@@ -25,7 +25,7 @@ async def test_review_requires_approval_before_actual_input(tmp_path):
 
 async def test_denial_never_delivers_the_action(tmp_path):
     subject = engine(tmp_path, call({"action": "click", "x": 100, "y": 120}), finished("Declined."))
-    job = await subject.start(TaskRequest(prompt="Click the button"))
+    job = await subject.start(TaskRequest(prompt="Click the button", mode="review"))
     await until(lambda: job.pending is not None)
     subject.decide(job, "deny")
     await subject.runner
@@ -67,7 +67,7 @@ async def test_stop_interrupts_inference_without_delivering_input(tmp_path):
 
 async def test_stop_unblocks_pending_approval(tmp_path):
     subject = engine(tmp_path, call({"action": "click", "x": 10, "y": 10}))
-    job = await subject.start(TaskRequest(prompt="Click"))
+    job = await subject.start(TaskRequest(prompt="Click", mode="review"))
     await until(lambda: job.pending is not None)
     subject.stop(job)
     await subject.runner
@@ -101,7 +101,7 @@ async def test_takeover_discards_action_planned_against_old_screen(tmp_path):
 
 async def test_manual_input_blocked_while_agent_active(tmp_path):
     subject = engine(tmp_path, call({"action": "click", "x": 10, "y": 10}))
-    job = await subject.start(TaskRequest(prompt="Click"))
+    job = await subject.start(TaskRequest(prompt="Click", mode="review"))
     with pytest.raises(ValueError, match="Pause"):
         await subject.manual(Action(action="click", x=20, y=20))
     subject.stop(job)
@@ -119,7 +119,7 @@ async def test_second_task_cannot_race_active_task(tmp_path):
 
 async def test_time_limit_applies_while_waiting_for_approval(tmp_path):
     subject = engine(tmp_path, call({"action": "click", "x": 10, "y": 10}), max_seconds=0.05)
-    job = await subject.start(TaskRequest(prompt="Click"))
+    job = await subject.start(TaskRequest(prompt="Click", mode="review"))
     await subject.runner
     assert job.status == "limit_reached"
     assert not subject.desktop.actions
@@ -151,7 +151,7 @@ async def test_haiku_batch_executes_only_first_action_and_acknowledges_all_ids(t
 
 async def test_reviewer_sees_actual_text_but_finished_journal_does_not(tmp_path):
     subject = engine(tmp_path, call({"action": "type", "text": "review-this-value"}), finished())
-    job = await subject.start(TaskRequest(prompt="Enter the value"))
+    job = await subject.start(TaskRequest(prompt="Enter the value", mode="review"))
     await until(lambda: job.pending is not None)
     assert job.pending["action"]["text"] == "review-this-value"
     assert "review-this-value" not in str(job.events)
@@ -183,3 +183,38 @@ async def test_stop_awaits_admitted_input_and_never_sends_next_action(tmp_path):
     await subject.runner
     assert [action.action for action in desktop.actions] == ["click"]
     assert job.status == "stopped"
+
+
+async def test_default_mode_handles_all_routine_inputs_automatically(tmp_path):
+    subject = engine(
+        tmp_path,
+        call({"action": "click", "x": 10, "y": 12}),
+        call({"action": "type", "text": "hello"}),
+        finished("Done"),
+    )
+    job = await subject.start(TaskRequest(prompt="Complete the form"))
+    await subject.runner
+    assert job.mode == "autonomous" and job.status == "completed"
+    assert [action.action for action in subject.desktop.actions] == ["click", "type"]
+    assert not any(event["kind"] == "approval" for event in job.events)
+
+
+async def test_continue_autonomously_releases_only_routine_review_actions(tmp_path):
+    subject = engine(
+        tmp_path,
+        call({"action": "click", "x": 10, "y": 12}),
+        call({"action": "click", "x": 20, "y": 30}),
+        call({"question": "Which account should I use?"}, "ask_user"),
+        finished("Done"),
+    )
+    job = await subject.start(TaskRequest(prompt="Work", mode="review"))
+    await until(lambda: job.pending is not None)
+    assert job.pending["kind"] == "action"
+    subject.enable_autonomy(job)
+    await until(lambda: job.pending is not None and job.pending["kind"] == "approval")
+    assert [action.action for action in subject.desktop.actions] == ["click", "click"]
+    subject.enable_autonomy(job)
+    assert not job.decision.is_set()
+    subject.decide(job, "Use the work account.")
+    await subject.runner
+    assert job.status == "completed" and job.mode == "autonomous"

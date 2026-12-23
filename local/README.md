@@ -22,13 +22,12 @@ Each new task chooses its environment automatically.
 
 ## Windows
 
-This branch adds a Windows launcher for the shared agent. Run it on the Windows computer you want
-Zeno to control. It operates the signed-in primary desktop with mouse and keyboard input; it does
-not control Windows from the development Mac or through a public remote-control port.
+Run Zeno on the Windows 11 computer you want it to control. It automatically selects the signed-in
+Windows desktop or its isolated browser for each task. The dashboard is private and runs locally.
 
 1. Install Python 3.12 or newer on Windows, including the `py` launcher.
 2. Clone this repository and select `local-agent`.
-3. From PowerShell in the repository folder, run `./local/start.ps1`.
+3. From PowerShell in the repository folder, run `.\local\start.ps1`.
 4. On first run it prepares `.env.local`. Edit that file locally and set your OpenRouter key.
 5. Run the script again and open the private dashboard link it prints.
 
@@ -37,19 +36,25 @@ machine-wide execution policy:
 
 ```powershell
 py -3 -m venv .venv
-.venv\Scripts\python.exe -m pip install -e ".[native]"
+.venv\Scripts\python.exe -m pip install -e ".[browser,native]"
+.venv\Scripts\python.exe -m playwright install chromium
 Copy-Item .env.example .env.local
 # Edit .env.local locally before continuing.
-.venv\Scripts\python.exe -m zeno --backend native --allow-native
+.venv\Scripts\python.exe -m zeno --backend browser --allow-native --port 8765
 ```
 
-Start in **Review each action** mode. Keep Windows signed in and unlocked, use one primary display,
-and avoid using your mouse while the agent is working. Native typing currently supports ASCII.
+Open Chrome to use the dashboard, including the microphone button for dictation and attachment uploads.
+Autonomous mode is the default. Select **Review each action** to confirm inputs manually.
+Ask "Open Notepad on my Windows PC and type a short note" to test your native desktop, or ask for
+web research to use the isolated browser. Zeno lists and opens installed Start menu apps, supports
+Windows-key shortcuts and Unicode typing, and scales high-resolution screenshots to match its cursor.
+Keep Windows signed in and unlocked, use the primary display, and avoid moving your mouse during tasks.
 Applications retain the permissions of your Windows user; elevated UAC and secure desktops are not
 supported. Zeno cannot operate while the machine is asleep or shut down.
 
 Use **Stop** in the dashboard to block further input. Moving the pointer to a screen corner triggers
 PyAutoGUI's fail-safe on its next input operation; it is not a global emergency-stop hotkey.
 Ctrl+C in Zeno's terminal shuts down the process. Pause the task before manual takeover.
-Your API key and `data/` stay local and are excluded from Git. A Windows device test is required
-before treating this native controller as verified; development tests use simulated input only.
+Your API key and `data/` stay local and are excluded from Git. The test suite simulates Windows mouse
+and keyboard input. The included browser test runs without API credits. Verify the native Notepad
+task on the Windows computer after installation.

@@ -233,6 +233,8 @@ def create_app(settings: Settings | None = None, desktop=None, provider=None) ->
                 engine.stop(job)
             elif body.command == "answer":
                 engine.decide(job, body.answer)
+            elif body.command == "autonomous":
+                engine.enable_autonomy(job)
             else:
                 raise ValueError("Unknown control command.")
         except ValueError as error:

@@ -7,17 +7,22 @@ _INFORMATIONAL = re.compile(
 )
 _APP = re.compile(
     r"\b(?:open|launch|start|use|switch to|bring up|go to)\s+(?:my\s+|the\s+)?"
-    r"(?:google chrome|chrome|safari|firefox|finder|apple notes|notes|textedit|calculator|"
+    r"(?:google chrome|chrome|microsoft edge|edge|safari|firefox|finder|file explorer|windows explorer|"
+    r"apple notes|notes|textedit|notepad|wordpad|calculator|paint|snipping tool|"
     r"system settings|system preferences|activity monitor|spotify|mail|messages|photos|"
     r"microsoft excel|excel|microsoft word|word|powerpoint|pages|numbers|keynote|"
-    r"visual studio code|vscode|cursor|terminal|slack|discord|whatsapp)\b",
+    r"visual studio code|vscode|cursor|windows terminal|terminal|powershell|command prompt|"
+    r"task manager|control panel|windows settings|settings|microsoft teams|outlook|onedrive|"
+    r"slack|discord|whatsapp)\b",
     re.I,
 )
 _PERSONAL = re.compile(
-    r"\b(?:my|this|the current|the existing)\s+(?:mac(?:book)?|computer|pc|desktop|screen|mouse|keyboard|"
+    r"\b(?:my|this|the current|the existing)\s+(?:mac(?:book)?|windows(?: (?:pc|computer|desktop|laptop))?|"
+    r"computer|pc|laptop|desktop|screen|mouse|keyboard|"
     r"browser|chrome|safari|downloads(?: folder)?|documents(?: folder)?|local files|files|installed apps?)\b"
-    r"|\b(?:on|in)\s+(?:the\s+)?(?:finder|textedit|apple notes|system settings|calculator|terminal)\b"
-    r"|(?:/Users/|~/|[A-Za-z]:\\)",
+    r"|\b(?:on|in)\s+(?:the\s+)?(?:finder|file explorer|windows explorer|notepad|textedit|apple notes|"
+    r"system settings|windows settings|calculator|terminal|powershell|command prompt)\b"
+    r"|(?:/Users/|~/|[A-Za-z]:[\\/])",
     re.I,
 )
 _ACTION = re.compile(

@@ -42,7 +42,9 @@ def relevant_tasks(jobs, query: str, exclude_chat: str = "", limit: int = 5) -> 
     terms = words(query)
     candidates = [job for job in jobs if job.chat_id != exclude_chat and job.status == "completed"]
     ranked = sorted(
-        candidates, key=lambda j: (len(terms & words(j.prompt + " " + j.summary)), j.created), reverse=True
+        reversed(candidates),
+        key=lambda j: (len(terms & words(j.prompt + " " + j.summary)), j.created),
+        reverse=True,
     )
     broad_history = bool(
         re.search(r"\b(past|previous|recent|earlier|history|yesterday|last task|last chat)\b", query, re.I)

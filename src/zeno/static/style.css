@@ -156,7 +156,7 @@ a { color: inherit; text-decoration: none; }
 .sidebar-panel:not(.sidebar-open) ~ .main .topbar-title { padding-inline-start: var(--sidebar-toggle-space); }
 .topbar-title strong { padding: 7px 10px; background: var(--glass-light); border-radius: 10px; font-size: 13px; font-weight: 550; overflow: hidden; white-space: nowrap; text-overflow: ellipsis; }
 .topbar-actions { flex: none; }
-.brand { display: flex; align-items: center; gap: 8px; background: var(--glass-light); border: 1px solid var(--glass-edge); border-radius: 16px; padding: 5px 11px 5px 5px; color: var(--text); font-weight: 650; font-size: 17px; letter-spacing: -.45px; }
+.brand { display: grid; place-items: center; min-height: 40px; background: var(--glass-light); border: 1px solid var(--glass-edge); border-radius: 16px; padding: 5px 13px; color: var(--text); font-weight: 650; font-size: 17px; letter-spacing: -.45px; }
 .brand-mark { display: inline-grid; place-items: center; width: 28px; height: 28px; border-radius: 8px 8px 8px 2px; color: var(--accent-on); background: var(--accent); font: bold italic 23px/1 Georgia, serif; }
 .topbar .computer-toggle { display: flex; align-items: center; gap: 8px; min-height: 38px; background: var(--glass); border-color: var(--glass-edge); border-radius: 13px; }
 .button.sidebar-toggle {

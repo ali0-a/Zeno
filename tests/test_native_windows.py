@@ -81,6 +81,7 @@ async def test_windows_high_dpi_capture_scales_mouse_and_keyboard(monkeypatch):
     monkeypatch.setattr(windows, "require_interactive_desktop", lambda: None)
     actions = []
     desktop = NativeDesktop()
+    monkeypatch.setattr(desktop, "foreground_window", lambda: (123, 5))
     desktop.gui = SimpleNamespace(
         screenshot=lambda: Image.new("RGB", (3840, 2160), "white"),
         size=lambda: (3840, 2160),
@@ -92,6 +93,7 @@ async def test_windows_high_dpi_capture_scales_mouse_and_keyboard(monkeypatch):
     monkeypatch.setattr(windows, "send_unicode", lambda value, gui: actions.append(value))
     frame = await desktop.screenshot()
     assert (frame.width, frame.height) == (1920, 1080)
+    assert frame.foreground_window == (123, 5)
     await desktop.execute(Action(action="click", x=600, y=200))
     await desktop.execute(Action(action="key", keys=["META", "E"]))
     await desktop.execute(Action(action="type", text="Zeno — 你好"))

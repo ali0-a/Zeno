@@ -4,7 +4,7 @@ from types import SimpleNamespace
 from unittest.mock import AsyncMock, Mock
 
 import pytest
-from helpers import FakeDesktop, ScriptProvider, call, finished, until
+from helpers import FakeDesktop, ScriptProvider, call, finished
 
 from zeno.config import Settings
 from zeno.desktop import NativeDesktop
@@ -12,6 +12,8 @@ from zeno.engine import Engine
 from zeno.mac_background import BackgroundActionUnavailable, MacBackgroundDesktop, Window
 from zeno.routing import explicit_physical_cursor, forbids_physical_cursor
 from zeno.schemas import Action, MacBackgroundAppAction, TaskRequest
+from zeno.windows_background import Window as WindowsWindow
+from zeno.windows_background import WindowsBackgroundDesktop
 
 
 @pytest.mark.parametrize(
@@ -21,6 +23,8 @@ from zeno.schemas import Action, MacBackgroundAppAction, TaskRequest
         "Never move my real cursor.",
         "Open Calculator without using my physical cursor.",
         "I don't want Zeno to use my physical mouse.",
+        "Keep my mouse free.",
+        "Use your own cursor.",
     ],
 )
 def test_negated_physical_cursor_request_does_not_switch(prompt):
@@ -118,48 +122,83 @@ async def test_background_open_waits_for_an_installed_app_window(monkeypatch, tm
     assert desktop.target == window
 
 
-async def test_blocked_mac_click_requests_foreground_once(tmp_path, monkeypatch):
-    monkeypatch.setattr("zeno.engine.sys.platform", "darwin")
+@pytest.mark.parametrize(
+    "platform, backend, app, default_backend",
+    [
+        ("darwin", "mac_background", "Slack", "remote"),
+        ("win32", "windows_background", "Notepad", "remote"),
+        ("darwin", "mac_background", "Slack", "mac_background"),
+    ],
+)
+@pytest.mark.parametrize("keep_mouse_free", [False, True])
+async def test_blocked_background_action_respects_task_autonomy(
+    tmp_path, monkeypatch, platform, backend, app, default_backend, keep_mouse_free
+):
+    monkeypatch.setattr("zeno.engine.sys.platform", platform)
     monkeypatch.setattr(
-        NativeDesktop, "installed_mac_apps", lambda: {"claude": Path("/Applications/Claude.app")}
+        NativeDesktop, "installed_mac_apps", lambda: {app.casefold(): Path(f"/Applications/{app}.app")}
     )
-    settings = Settings(data_dir=tmp_path, backend="remote", allow_native=True, prefer_background=True)
-    virtual, mac, foreground = FakeDesktop(), MacBackgroundDesktop(), NativeDesktop()
+    monkeypatch.setattr("zeno.engine.windows.installed_apps", lambda: {app.casefold(): (app, "start-id")})
+    settings = Settings(data_dir=tmp_path, backend=default_backend, allow_native=True, prefer_background=True)
+    virtual, foreground = FakeDesktop(), NativeDesktop()
+    if platform == "darwin":
+        background = MacBackgroundDesktop()
+        window = Window(5, 123, app, "Draft", 0, 0, 640, 480)
+    else:
+        background = WindowsBackgroundDesktop()
+        window = WindowsWindow(5, 123, app, "Draft", (0, 0, 640, 480))
+    start_desktop = virtual if default_backend == "remote" else background
     targets = []
 
-    async def select(backend):
-        targets.append(backend)
-        settings.backend = backend
-        return {"mac_background": mac, "native": foreground, "remote": virtual}[backend]
+    async def select(selected_backend):
+        targets.append(selected_backend)
+        settings.backend = selected_backend
+        return {"native": foreground, "remote": virtual, backend: background}[selected_backend]
 
     async def open_in_background(action):
-        return mac._select(Window(5, 123, "Claude", "New chat", 0, 0, 640, 480))
+        assert action.app == app
+        return background._select(window)
 
-    monkeypatch.setattr(mac, "background_app", open_in_background)
-    monkeypatch.setattr(mac, "screenshot", virtual.screenshot)
-    monkeypatch.setattr(mac, "execute", AsyncMock(side_effect=BackgroundActionUnavailable("Blocked")))
-    monkeypatch.setattr(foreground, "mac_app", AsyncMock(return_value={"opened": "Claude", "pid": 123}))
+    monkeypatch.setattr(background, "background_app", open_in_background)
+    monkeypatch.setattr(background, "screenshot", virtual.screenshot)
+    monkeypatch.setattr(background, "execute", AsyncMock(side_effect=BackgroundActionUnavailable("Blocked")))
+    monkeypatch.setattr(foreground, "focus_window", AsyncMock())
     monkeypatch.setattr(
         foreground, "screenshot", AsyncMock(return_value=replace(virtual.frame, foreground_window=(123, 5)))
     )
     monkeypatch.setattr(foreground, "execute", AsyncMock())
-    provider = ScriptProvider(
-        call({"action": "click", "x": 50, "y": 60}),
-        call({"action": "click", "x": 50, "y": 60}),
-        call({"action": "type", "text": "A draft"}),
-        finished(),
-        finished(),
-    )
-    engine = Engine(settings, virtual, provider, desktop_selector=select)
-    job = await engine.start(TaskRequest(prompt="Open Claude and draft some text", mode="autonomous"))
-    await until(lambda: job.status == "awaiting_approval")
-    assert targets == ["mac_background"] and foreground.execute.await_count == 0
-    engine.decide(job, "approve")
+    actions = [call({"action": "click", "x": 50, "y": 60})]
+    if not keep_mouse_free:
+        actions.extend(
+            [
+                call({"action": "click", "x": 50, "y": 60}),
+                call({"action": "type", "text": "A draft"}),
+            ]
+        )
+    provider = ScriptProvider(*actions, finished("Task result"), finished("Next task"))
+    engine = Engine(settings, start_desktop, provider, desktop_selector=select)
+    prompt = f"Open {app} and draft some text"
+    if keep_mouse_free:
+        prompt += ". Do not use my physical mouse."
+    job = await engine.start(TaskRequest(prompt=prompt))
     await engine.runner
-    assert job.status == "completed" and targets == ["mac_background", "native"]
-    assert foreground.execute.await_count == 2
-    assert sum(event["kind"] == "approval" for event in job.events) == 1
 
-    await engine.start(TaskRequest(prompt="Open a website", mode="autonomous"))
+    assert job.status == "completed" and job.summary == "Task result"
+    assert not any(event["kind"] == "approval" for event in job.events)
+    expected = [backend] if default_backend == "remote" else []
+    if keep_mouse_free:
+        assert targets == expected
+        foreground.focus_window.assert_not_awaited()
+        foreground.execute.assert_not_awaited()
+    else:
+        expected.append("native")
+        assert targets == expected
+        foreground.focus_window.assert_awaited_once_with(123, 5)
+        assert foreground.execute.await_count == 2
+
+    await engine.start(TaskRequest(prompt="What is an umbrella?"))
     await engine.runner
-    assert targets == ["mac_background", "native", "remote"]
+    if settings.backend == default_backend and expected and expected[-1] != default_backend:
+        expected.append(default_backend)
+    assert targets == expected
+    assert settings.backend == default_backend

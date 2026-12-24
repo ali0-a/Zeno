@@ -215,7 +215,9 @@ class MacBackgroundDesktop(NativeDesktop):
                 self.Quartz.kCGWindowImageBoundsIgnoreFraming,
             )
             if image is None:
-                raise DesktopError("The selected application window cannot be captured.")
+                raise BackgroundActionUnavailable(
+                    "The selected application window cannot be captured in the background."
+                )
             data = self.NSMutableData.data()
             destination = self.Quartz.CGImageDestinationCreateWithData(data, "public.png", 1, None)
             self.Quartz.CGImageDestinationAddImage(destination, image, None)

@@ -240,6 +240,19 @@ function node(tag, text, className) {
   if (className) item.className = className;
   return item;
 }
+function resultNode(summary) {
+  const result = node("div", undefined, "result");
+  // Keep code and escaped markers literal. Insert model output only as text or a strong element.
+  const tokens = /```[\s\S]*?(?:```|$)|`+[^`\r\n]*`+|\\[\\*]|(?<!\*)\*\*([^\s*](?:[^*\r\n]*[^\s*])?)\*\*(?!\*)/g;
+  let cursor = 0;
+  for (const match of summary.matchAll(tokens)) {
+    result.append(summary.slice(cursor, match.index));
+    result.append(match[1] === undefined ? match[0] : node("strong", match[1]));
+    cursor = match.index + match[0].length;
+  }
+  result.append(summary.slice(cursor));
+  return result;
+}
 function canManual() {
   const job = state?.current;
   return !job || !active.has(job.status) || job.status === "paused";
@@ -422,7 +435,7 @@ function renderThread() {
       content.append(status);
     }
     if (turn.plan) content.append(planNode(turn.plan));
-    if (turn.summary) content.append(node("div", turn.summary, "result"));
+    if (turn.summary) content.append(resultNode(turn.summary));
     if (turn.artifacts?.length) {
       const files = node("div", undefined, "artifacts");
       for (const artifact of turn.artifacts) {

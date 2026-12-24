@@ -85,7 +85,7 @@ a { color: inherit; text-decoration: none; }
     --sidebar-content-delay: 55ms;
   }
 }
-.main { flex: 1; min-width: 0; height: 100%; display: flex; flex-direction: column; overflow: hidden; }
+.main { position: relative; flex: 1; min-width: 0; height: 100%; display: flex; flex-direction: column; overflow: hidden; }
 .sidebar-panel {
   position: relative;
   flex: none;
@@ -156,6 +156,39 @@ a { color: inherit; text-decoration: none; }
 .sidebar-panel:not(.sidebar-open) ~ .main .topbar-title { padding-inline-start: var(--sidebar-toggle-space); }
 .topbar-title strong { padding: 7px 10px; background: var(--glass-light); border-radius: 10px; font-size: 13px; font-weight: 550; overflow: hidden; white-space: nowrap; text-overflow: ellipsis; }
 .topbar-actions { flex: none; }
+.workspace-clock {
+  display: flex;
+  flex: none;
+  align-items: baseline;
+  gap: 8px;
+  margin-inline-start: auto;
+  padding: 6px 10px;
+  background: var(--glass-light);
+  border: 1px solid var(--glass-edge);
+  border-radius: 12px;
+  color: var(--secondary-text);
+  font-size: 12px;
+  white-space: nowrap;
+}
+#workspace-time { color: var(--text); font-weight: 600; font-variant-numeric: tabular-nums; }
+@media (min-width: 1250px) {
+  .sidebar-panel:not(.sidebar-open) ~ .main:not(:has(.drawer-open)) .workspace-clock {
+    position: absolute;
+    inset-inline-start: var(--topbar-inset);
+    inset-block-start: 51%;
+    transform: translateY(-50%);
+    display: grid;
+    gap: 4px;
+    padding: 0;
+    background: transparent;
+    border: 0;
+    font-size: 16px;
+  }
+  .sidebar-panel:not(.sidebar-open) ~ .main:not(:has(.drawer-open)) #workspace-time {
+    font: 400 clamp(36px, 3vw, 48px)/1.05 Georgia, "Times New Roman", serif;
+    letter-spacing: -.045em;
+  }
+}
 .brand { display: grid; place-items: center; min-height: 40px; background: var(--glass-light); border: 1px solid var(--glass-edge); border-radius: 16px; padding: 5px 13px; color: var(--text); font-weight: 650; font-size: 17px; letter-spacing: -.45px; }
 .brand-mark { display: inline-grid; place-items: center; width: 28px; height: 28px; border-radius: 8px 8px 8px 2px; color: var(--accent-on); background: var(--accent); font: bold italic 23px/1 Georgia, serif; }
 .topbar .computer-toggle { display: flex; align-items: center; gap: 8px; min-height: 38px; background: var(--glass); border-color: var(--glass-edge); border-radius: 13px; }
@@ -374,9 +407,14 @@ input::placeholder, textarea::placeholder { color: var(--muted); }
   .desktop-controls .button, .manual-buttons .button, #manual-form .button { min-height: 44px; }
   #manual-text, #chat-search, .connect-card input, .memory-form input, .memory-form textarea, .approval input { font-size: 16px; }
 }
+@media (max-width: 980px) {
+  .topbar { display: grid; grid-template-columns: minmax(0, 1fr) auto; row-gap: 4px; }
+  .topbar-actions { grid-area: 1 / 2; }
+  .workspace-clock { grid-column: 1 / -1; justify-self: end; padding-block: 3px; }
+}
 @media (max-width: 600px) {
   .app-shell { --topbar-inset: 12px; --sidebar-toggle-space: 45px; }
-  .topbar { min-height: 57px; padding-block: 8px; gap: 6px; }
+  .topbar { min-height: 57px; padding-block: 8px; column-gap: 6px; }
   .topbar-title, .topbar-actions { gap: 5px; }
   .sidebar-toggle { --sidebar-toggle-x: calc(8px + env(safe-area-inset-left)); --sidebar-toggle-y: calc(10px + env(safe-area-inset-top)); }
   .topbar-title strong { padding: 5px 6px; }

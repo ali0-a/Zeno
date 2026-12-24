@@ -56,6 +56,38 @@ _LAUNCH = re.compile(
     r"(?:open|launch|start)\s+(?:the\s+)?",
     re.I,
 )
+_TASK_PREFIX = re.compile(
+    r"^(?:(?:ok(?:ay)?|now|please)[,\s]+)*"
+    r"(?:(?:can|could|would) (?:you|u) (?:please\s+)?)?"
+    r"(?:(?:have|ask) zeno (?:to\s+)?)?",
+    re.I,
+)
+_CLAUDE = r"claude(?:\s+(?:desktop(?:\s+app)?|app))?(?=$|[\s,:!?]|\.(?:\s|$))"
+_PROMPT = r"(?:it|this|that|(?:[\w’'-]+\s+){0,10}(?:prompt|draft|question))\b"
+_SEND_TO_CLAUDE = re.compile(
+    rf"^(?:(?:send|submit|give)\s+(?:{_PROMPT}\s+(?:in|to)\s+(?:the\s+)?{_CLAUDE}"
+    rf"|{_CLAUDE}\s+{_PROMPT})|ask\s+(?:the\s+)?{_CLAUDE}\s+(?:to|about)\s+\w)",
+    re.I,
+)
+_OPEN_AND_SEND_IN_CLAUDE = re.compile(
+    rf"^(?:open|launch)\s+(?:the\s+)?{_CLAUDE}(?:\s+on (?:my|this) mac(?:book)?)?"
+    rf"(?:\s+and|,\s*(?:then)?)\s*(?:(?:send|submit)\s+{_PROMPT}"
+    rf"(?:\s+(?:in|to)\s+(?:the\s+)?{_CLAUDE})?(?=\s*(?:$|[:,.!?]|(?:and|then|about|asking)\b))"
+    rf"|give\s+it\s+{_PROMPT}(?=\s*(?:$|[:,.!?]|(?:to|and|then|about|asking)\b))"
+    rf"|ask\s+it\s+(?:to|about)\s+\w)",
+    re.I,
+)
+_REVIEW_SUBMISSION = re.compile(
+    r"\b(?:do not|don't|never)\s+(?:send|submit)\b"
+    r"|\b(?:ask|check|confirm)(?:\s+(?:me|with me|with the user))?\s+before\s+(?:sending|submitting)\b"
+    r"|\b(?:leave|keep)\b[^.!?]{0,55}\b(?:unsent|as a draft)\b",
+    re.I,
+)
+_CLAUDE_IN_BROWSER = re.compile(
+    r"\b(?:in|using|via)\s+(?:(?:my|the|your|an?)\s+)?"
+    r"(?:browser|(?:google\s+)?chrome|chromium|safari|firefox|(?:microsoft\s+)?edge)\b|\bon the web\b",
+    re.I,
+)
 
 
 def explicit_personal_intent(prompt: str, prefer_dedicated: bool = False) -> bool:
@@ -91,6 +123,19 @@ def installed_mac_launch(prompt: str, apps: Iterable[str], prefer_dedicated: boo
             return None
         return app
     return None
+
+
+def explicit_claude_submission(prompt: str) -> bool:
+    """Match a direct request to submit a prompt in the installed Claude app."""
+    request = _TASK_PREFIX.sub("", prompt.strip(), count=1)
+    if _EXPLICIT_DEDICATED.search(request) or _REVIEW_SUBMISSION.search(request):
+        return False
+    match = _SEND_TO_CLAUDE.match(request) or _OPEN_AND_SEND_IN_CLAUDE.match(request)
+    if not match:
+        return False
+    # The destination belongs to the instruction before the colon that introduces prompt text.
+    destination, _, _ = request[match.end() :].partition(":")
+    return not _CLAUDE_IN_BROWSER.search(destination)
 
 
 def explicit_web_intent(prompt: str, prefer_dedicated: bool = False) -> bool:

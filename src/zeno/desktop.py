@@ -8,6 +8,7 @@ import subprocess
 import sys
 import time
 import uuid
+from dataclasses import replace
 from pathlib import Path
 from urllib.parse import quote_plus, urlparse
 
@@ -459,7 +460,24 @@ class NativeDesktop(Desktop):
                 )
             buffer = io.BytesIO()
             image.save(buffer, format="PNG")
-            return decode_frame(buffer.getvalue())
+            frame = decode_frame(buffer.getvalue())
+            if sys.platform == "darwin":
+                import Quartz
+
+                visible = Quartz.CGWindowListCopyWindowInfo(
+                    Quartz.kCGWindowListOptionOnScreenOnly | Quartz.kCGWindowListExcludeDesktopElements,
+                    Quartz.kCGNullWindowID,
+                )
+                for window in visible or []:
+                    if window.get("kCGWindowLayer") == 0:
+                        return replace(
+                            frame,
+                            foreground_window=(
+                                int(window["kCGWindowOwnerPID"]),
+                                int(window["kCGWindowNumber"]),
+                            ),
+                        )
+            return frame
 
         return await asyncio.to_thread(capture)
 
@@ -473,12 +491,22 @@ class NativeDesktop(Desktop):
         )
 
     @staticmethod
-    def same_screen(before: Frame, after: Frame) -> bool:
+    def same_screen(before: Frame, after: Frame, action: Action | None = None) -> bool:
         if (before.width, before.height) != (after.width, after.height):
             return False
-        left = Image.open(io.BytesIO(before.png)).convert("RGB").resize((96, 96))
-        right = Image.open(io.BytesIO(after.png)).convert("RGB").resize((96, 96))
-        return max(ImageStat.Stat(ImageChops.difference(left, right)).mean) < 3.0
+        if before.foreground_window != after.foreground_window:
+            return False
+        left = Image.open(io.BytesIO(before.png)).convert("RGB")
+        right = Image.open(io.BytesIO(after.png)).convert("RGB")
+        if before.foreground_window and action and action.action == "click":
+            # An animation elsewhere in the same window must not invalidate a stable button.
+            x, y = action.x, action.y
+            region = (max(0, x - 32), max(0, y - 32), min(before.width, x + 33), min(before.height, y + 33))
+            left, right = left.crop(region), right.crop(region)
+        return (
+            max(ImageStat.Stat(ImageChops.difference(left.resize((96, 96)), right.resize((96, 96)))).mean)
+            < 3.0
+        )
 
     def _type_mac(self, text: str) -> None:
         import Quartz
@@ -498,7 +526,8 @@ class NativeDesktop(Desktop):
             if ending:
                 self.gui.press("enter")
 
-    def installed_mac_apps(self) -> dict[str, Path]:
+    @staticmethod
+    def installed_mac_apps() -> dict[str, Path]:
         locations = (
             Path("/Applications"),
             Path("/System/Applications"),
@@ -511,6 +540,17 @@ class NativeDesktop(Desktop):
                 for path in sorted(directory.glob("*.app")):
                     apps.setdefault(path.stem.casefold(), path)
         return apps
+
+    @staticmethod
+    def _running_bundle_pid(path: Path) -> int | None:
+        import AppKit
+
+        bundle_path = path.resolve()
+        for app in AppKit.NSWorkspace.sharedWorkspace().runningApplications():
+            url = app.bundleURL()
+            if url and url.path() and Path(str(url.path())).resolve() == bundle_path:
+                return int(app.processIdentifier())
+        return None
 
     async def mac_app(self, app: str | None = None) -> dict:
         if sys.platform != "darwin":
@@ -540,7 +580,7 @@ class NativeDesktop(Desktop):
             except self.gui.FailSafeException:
                 raise DesktopError("Emergency stop: mouse moved to a screen corner.") from None
             await asyncio.sleep(1.0)
-            return {"opened": match.stem}
+            return {"opened": match.stem, "pid": await asyncio.to_thread(self._running_bundle_pid, match)}
 
     async def windows_app(self, app: str | None = None) -> dict:
         if sys.platform != "win32":

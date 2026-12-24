@@ -1,4 +1,5 @@
 import io
+from pathlib import Path
 
 import httpx
 import pytest
@@ -8,7 +9,8 @@ from PIL import Image
 from zeno.config import Settings
 from zeno.desktop import RemoteDesktop, preview_with_cursor
 from zeno.engine import Engine
-from zeno.routing import explicit_personal_intent
+from zeno.mac_background import MacBackgroundDesktop
+from zeno.routing import explicit_personal_intent, installed_mac_launch
 from zeno.schemas import TaskRequest
 
 
@@ -21,10 +23,63 @@ from zeno.schemas import TaskRequest
         ("Organize my Downloads folder", True),
         ("Open Finder", False),
         ("Open Notepad on my Windows PC", True),
+        ("On my Mac", True),
     ],
 )
 def test_dedicated_routing_keeps_generic_work_off_host(prompt, personal):
     assert explicit_personal_intent(prompt, prefer_dedicated=True) is personal
+
+
+@pytest.mark.parametrize(
+    "prompt, app",
+    [
+        ("Open Claude and write a research prompt", "Claude"),
+        ("Open Claude.ai", None),
+        ("Open Claude in the browser", None),
+        ("Open Claude on your virtual computer", None),
+        ("Open Google Chrome and visit Wikipedia", None),
+        ("Open Google Chrome on my Mac", "Google Chrome"),
+    ],
+)
+def test_direct_installed_mac_launch_routing(prompt, app):
+    assert installed_mac_launch(prompt, ["Claude", "Google Chrome"], prefer_dedicated=True) == app
+
+
+async def test_claude_launch_uses_mac_before_first_observation(tmp_path, monkeypatch):
+    monkeypatch.setattr("zeno.engine.sys.platform", "darwin")
+    monkeypatch.setattr(
+        "zeno.engine.NativeDesktop.installed_mac_apps", lambda: {"claude": Path("/Applications/Claude.app")}
+    )
+    settings = Settings(data_dir=tmp_path, backend="remote", allow_native=True, prefer_background=True)
+    dedicated, host = FakeDesktop(), MacBackgroundDesktop()
+    dedicated.name = "Dedicated virtual computer"
+    order = []
+
+    async def select(backend):
+        assert backend == "mac_background"
+        settings.backend = backend
+        order.append("route")
+        return host
+
+    async def launch(action):
+        assert action.action == "open" and action.app == "Claude"
+        order.append("launch")
+        return {"selected": {"id": 1, "app": "Claude"}}
+
+    async def screenshot():
+        order.append("screenshot")
+        return dedicated.frame
+
+    monkeypatch.setattr(host, "background_app", launch)
+    monkeypatch.setattr(host, "screenshot", screenshot)
+    provider = ScriptProvider(finished("Draft ready"))
+    engine = Engine(settings, dedicated, provider, desktop_selector=select)
+    job = await engine.start(TaskRequest(prompt="Open Claude and draft some text", mode="autonomous"))
+    await engine.runner
+    assert order == ["route", "launch", "screenshot"]
+    assert job.environment == "personal" and job.status == "completed"
+    assert host.name in provider.requests[0][1]["content"]
+    assert not any(event["kind"] == "approval" for event in job.events)
 
 
 async def test_dedicated_default_restores_after_explicit_personal_work(tmp_path):

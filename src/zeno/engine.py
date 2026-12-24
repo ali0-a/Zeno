@@ -372,7 +372,7 @@ class Engine:
         job.pending = None
         await self.checkpoint(job)
         job.status = "running"
-        if action is None and job.answer and kind == "approval":
+        if action is None and job.answer and kind in {"approval", "question"}:
             job.replies.append({"question": prompt, "answer": job.answer})
             self.persist(job)
         return job.answer
@@ -575,10 +575,17 @@ class Engine:
                 arguments = json.loads(call["function"]["arguments"])
                 page_result = None
                 if name == "ask_user":
-                    if set(arguments) != {"question"} or not isinstance(arguments["question"], str):
+                    if not isinstance(arguments, dict) or set(arguments) - {"question", "kind"}:
                         raise ValueError("Invalid approval request.")
-                    question = arguments["question"][:2000]
-                    answer = await self.ask(job, question)
+                    question = arguments.get("question")
+                    kind = arguments.get("kind", "approval")
+                    if (
+                        not isinstance(question, str)
+                        or not question.strip()
+                        or kind not in ("approval", "question")
+                    ):
+                        raise ValueError("Invalid approval request.")
+                    answer = await self.ask(job, question.strip()[:2000], kind=kind)
                     result = "User response: " + answer
                 elif name == "computer":
                     action = Action.model_validate(arguments)
@@ -596,7 +603,10 @@ class Engine:
                     approved = True
                     if action.mutates and job.mode == "review" and not needs_observation:
                         answer = await self.ask(
-                            job, f"Allow {action.action} on this computer?", action, kind="action"
+                            job,
+                            f"Allow {action.action.replace('_', ' ')} on this computer?",
+                            action,
+                            kind="action",
                         )
                         approved = answer.strip().lower() in {"approve", "yes"}
                     if needs_observation:
@@ -642,7 +652,10 @@ class Engine:
                         approved = True
                         if action.mutates and job.mode == "review":
                             answer = await self.ask(
-                                job, f"Allow browser {action.action}?", action, kind="action"
+                                job,
+                                f"Allow browser {action.action.replace('_', ' ')}?",
+                                action,
+                                kind="action",
                             )
                             approved = answer.strip().lower() in {"approve", "yes"}
                         await self.checkpoint(job)

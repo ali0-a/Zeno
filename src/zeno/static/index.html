@@ -65,12 +65,12 @@
             </section>
           </div>
           <div class="composer-area">
-            <div id="approval" class="approval hidden">
-              <strong id="approval-heading">Approval needed</strong><p id="approval-question"></p>
-              <pre id="approval-action"></pre><label class="sr-only" for="reply">Reply to Zeno</label>
-              <input id="reply" placeholder="Optional reply…">
-              <div class="approval-buttons"><button id="continue-autonomous" class="button secondary hidden">Continue autonomously</button><button id="deny" class="button secondary">Decline</button><button id="approve" class="button primary">Approve / send</button></div>
-            </div>
+            <form id="approval" class="approval hidden" aria-labelledby="approval-question">
+              <p id="approval-question" role="status"></p>
+              <label class="sr-only" for="reply">Reply to Zeno</label>
+              <input id="reply" placeholder="Your reply…" maxlength="4000">
+              <div class="approval-buttons"><button id="deny" class="button secondary" type="button">Decline</button><button id="approve" class="button primary" type="submit">Approve</button></div>
+            </form>
             <div id="task-starters" class="task-starters" aria-label="Task starters">
               <div class="starter-grid" id="starter-grid">
                 <button class="starter" type="button" data-starter="research"><span class="starter-label"><span>Compare note-taking apps</span></span><span aria-hidden="true">↗</span></button>
@@ -81,19 +81,26 @@
             </div>
             <form id="task-form" class="composer">
               <div id="attachment-list" class="attachment-list" aria-live="polite"></div>
-              <label class="sr-only" for="prompt">Message Zeno</label>
-              <textarea id="prompt" placeholder="Give Zeno a task…" rows="1" maxlength="6000"></textarea>
               <input id="file-input" class="sr-only" type="file" multiple accept="image/*,.pdf,.docx,.pptx,.xlsx,.txt,.md,.csv,.tsv,.json,.xml,.log,.py,.js,.html,.css" tabindex="-1">
-              <div class="composer-bottom">
-                <select id="mode" aria-label="Action approval mode" aria-describedby="mode-help"><option value="autonomous" selected>Autonomous</option><option value="review">Review each action</option></select>
-                <span class="composer-status" id="status" role="status"></span>
-                <button id="attach" class="composer-icon" type="button" title="Add photos and files" aria-label="Add photos and files"><svg aria-hidden="true" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="m8 13 7-7a2.1 2.1 0 0 1 3 3l-8 8a3.5 3.5 0 0 1-5-5l8.5-8.5a5 5 0 0 1 7 7L12 19"/></svg></button>
-                <button id="dictate" class="composer-icon" type="button" title="Dictate message" aria-label="Dictate message" aria-pressed="false"><svg aria-hidden="true" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><rect x="9" y="3" width="6" height="12" rx="3"/><path d="M5 11v1a7 7 0 0 0 14 0v-1M12 19v3"/></svg></button>
-                <button id="chat-stop" class="button stop hidden" type="button" aria-label="Stop task">■ Stop</button>
-                <button id="send" class="send" type="submit" aria-label="Send message" disabled><svg aria-hidden="true" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M5 12h14m-6-6 6 6-6 6"/></svg></button>
+              <input id="photo-input" class="sr-only" type="file" accept="image/*" capture="environment" tabindex="-1">
+              <div class="composer-row">
+                <label class="sr-only" for="prompt">Message Zeno</label>
+                <textarea id="prompt" placeholder="Message Zeno…" rows="1" maxlength="6000"></textarea>
+                <div class="composer-actions">
+                  <div class="attachment-control" id="attachment-control">
+                    <button id="attach" class="composer-icon" type="button" title="Add photos and files" aria-label="Add photos and files" aria-expanded="false" aria-controls="attachment-menu">+</button>
+                    <div id="attachment-menu" class="attachment-menu hidden" aria-label="Add an attachment">
+                      <button id="upload-file" type="button"><span aria-hidden="true">↑</span>Upload file</button>
+                      <button id="take-photo" type="button"><span aria-hidden="true">▣</span>Take photo</button>
+                    </div>
+                  </div>
+                  <button id="dictate" class="composer-icon" type="button" title="Dictate message" aria-label="Dictate message" aria-pressed="false"><svg aria-hidden="true" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><rect x="9" y="3" width="6" height="12" rx="3"/><path d="M5 11v1a7 7 0 0 0 14 0v-1M12 19v3"/></svg></button>
+                  <button id="chat-stop" class="button stop hidden" type="button" aria-label="Stop task">■ Stop</button>
+                  <button id="send" class="send hidden" type="submit" aria-label="Send message" disabled><svg aria-hidden="true" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M5 12h14m-6-6 6 6-6 6"/></svg></button>
+                </div>
               </div>
-              <p class="sr-only" id="mode-help">Routine actions run automatically.</p>
             </form>
+            <p class="composer-status" id="status" role="status"></p>
           </div>
         </section>
         <aside id="computer-panel" class="computer-panel computer-drawer hidden" aria-label="Agent computer">
@@ -114,6 +121,11 @@
       </div>
     </main>
   </div>
+  <dialog id="camera-dialog" class="camera-dialog" aria-labelledby="camera-title">
+    <div class="camera-heading"><h2 id="camera-title">Take photo</h2><button id="camera-close" class="button secondary icon-button" type="button" aria-label="Close camera">×</button></div>
+    <video id="camera-preview" autoplay muted playsinline></video>
+    <div class="camera-actions"><span id="camera-status" role="status"></span><button id="capture-photo" class="button primary" type="button" disabled>Capture photo</button></div>
+  </dialog>
   <dialog id="memory-dialog" class="memory-dialog">
     <div class="memory-heading"><div><h2>Memory</h2><p>Preferences Zeno remembers across chats.</p></div><button id="memory-close" class="button secondary icon-button" aria-label="Close memory">×</button></div>
     <label class="memory-toggle"><span>Use memory</span><input id="memory-enabled" type="checkbox"></label>

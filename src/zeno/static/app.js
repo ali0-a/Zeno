@@ -26,12 +26,14 @@ let state = null, selectedChat = null, turns = [], initialized = false;
 let stateBusy = false, screenBusy = false, screenUrl = null, drawerOpen = false;
 let view = "chat", renderedTrash = "";
 let selectionVersion = 0, pendingKey = "", renderedThread = "", renderedHistory = "", renderedActivity = "";
+let answeredPendingKey = "";
 const computerSeen = new Set();
 const submittedJobs = new Set();
 let pendingFiles = [], sending = false, recognition = null, listening = false;
 const maxFileSize = 8 * 1024 * 1024;
 const maxTotalSize = 20 * 1024 * 1024;
 const compactSidebar = matchMedia("(max-width: 780px)");
+const overlayComputer = matchMedia("(max-width: 900px)");
 const appShell = document.querySelector(".app-shell");
 const sidebarPanel = $("sidebar-panel");
 const sidebarToggle = $("sidebar-toggle");
@@ -82,8 +84,9 @@ function updateComposer() {
   const prompt = $("prompt");
   prompt.style.height = "auto";
   prompt.style.height = Math.min(prompt.scrollHeight, 176) + "px";
-  $("send").disabled = sending || Boolean(state?.current && active.has(state.current.status))
-    || (!prompt.value.trim() && !pendingFiles.length);
+  const hasDraft = Boolean(prompt.value.trim() || pendingFiles.length);
+  $("send").classList.toggle("hidden", !hasDraft);
+  $("send").disabled = sending || Boolean(state?.current && active.has(state.current.status)) || !hasDraft;
 }
 function renderAttachments() {
   $("attachment-list").replaceChildren();
@@ -130,6 +133,8 @@ function addFiles(files) {
 }
 function clearDraft() {
   stopDictation();
+  setAttachmentMenu(false);
+  $("camera-dialog").close();
   $("prompt").value = "";
   for (const entry of pendingFiles) if (entry.preview) URL.revokeObjectURL(entry.preview);
   pendingFiles = [];
@@ -252,7 +257,8 @@ function mergeCurrent() {
   const index = turns.findIndex(turn => turn.id === job.id);
   if (index < 0) turns.push(job);
   else turns[index] = job;
-  if (job.used_computer && (active.has(job.status) || submittedJobs.has(job.id)) && !computerSeen.has(job.id)) {
+  if (job.used_computer && (active.has(job.status) || submittedJobs.has(job.id)) && !computerSeen.has(job.id)
+      && !(overlayComputer.matches && job.pending)) {
     computerSeen.add(job.id);
     setDrawer(true);
   }
@@ -275,7 +281,8 @@ async function selectChat(chatId) {
     if (version !== selectionVersion) return;
     turns = chat.turns || [];
     mergeCurrent();
-    if (state?.current?.chat_id === chatId && active.has(state.current.status) && state.current.used_computer) {
+    if (state?.current?.chat_id === chatId && active.has(state.current.status) && state.current.used_computer
+        && !(overlayComputer.matches && state.current.pending)) {
       computerSeen.add(state.current.id);
       setDrawer(true);
     }
@@ -448,6 +455,32 @@ function renderActivity(current) {
   }
   $("timeline").scrollTop = $("timeline").scrollHeight;
 }
+function renderApproval(job) {
+  const pending = job?.status === "awaiting_approval" ? job.pending : null;
+  $("approval").classList.toggle("hidden", !pending);
+  if (!pending) {
+    pendingKey = "";
+    return;
+  }
+  const key = `${job.id}:${job.events.length}`;
+  if (pendingKey !== key) {
+    pendingKey = key;
+    $("reply").value = "";
+    $("approval-question").textContent = pending.question;
+    if (drawerOpen && overlayComputer.matches) setDrawer(false);
+  }
+  const question = pending.kind === "question";
+  const connection = pending.kind === "permission";
+  const answered = answeredPendingKey === key;
+  $("reply").classList.toggle("hidden", !question);
+  $("reply").required = question;
+  $("reply").disabled = !question || answered;
+  $("approve").textContent = question ? "Send reply" : connection ? "Retry connection" : "Approve";
+  $("approve").disabled = answered;
+  $("deny").classList.toggle("hidden", question);
+  $("deny").textContent = connection ? "Cancel task" : "Decline";
+  $("deny").disabled = answered;
+}
 function render() {
   if (!state) return;
   const current = state.current;
@@ -460,6 +493,7 @@ function render() {
   $("chat-title").classList.toggle("hidden", !title);
   $("memory-indicator").textContent = state.memory_enabled ? "On" : "Off";
   $("active-task").classList.toggle("hidden", !busy || sameChat);
+  $("active-task").textContent = current?.pending ? "Input needed ↗" : "Task running ↗";
   const status = busy ? (sameChat ? names[current.status] : "Another chat is running") : "";
   if ($("status").textContent !== status) $("status").textContent = status;
   const emptyChat = view === "chat" && !selectedChat && !turns.length;
@@ -468,7 +502,7 @@ function render() {
   updateComposer();
   $("chat-stop").classList.toggle("hidden", !busy || !sameChat);
   $("chat-stop").disabled = current?.status === "stopping";
-  $("prompt").placeholder = selectedChat ? "Reply to Zeno…" : "Give Zeno a task…";
+  $("prompt").placeholder = selectedChat ? "Reply to Zeno…" : "Message Zeno…";
   $("practice").disabled = busy;
   $("practice").classList.toggle("hidden", (state.default_backend || state.backend) !== "browser");
   $("pause").disabled = !current || !["running", "paused"].includes(current.status);
@@ -496,19 +530,7 @@ function render() {
   }
   $("screen-wrap").classList.toggle("manual", canManual());
   document.querySelectorAll(".manual-key, .manual-scroll, #manual-form button, #manual-text").forEach(el => el.disabled = !canManual());
-  $("approval").classList.toggle("hidden", !sameChat || !current?.pending);
-  if (sameChat && current?.pending) {
-    const permission = current.pending.kind === "permission";
-    $("continue-autonomous").classList.toggle("hidden", current.mode !== "review" || current.pending.kind !== "action");
-    $("approval-heading").textContent = permission ? "Computer access needed" : "Approval needed";
-    $("approve").textContent = permission ? "Retry connection" : "Approve / send";
-    $("deny").textContent = permission ? "Cancel task" : "Decline";
-    $("reply").classList.toggle("hidden", permission);
-    $("approval-question").textContent = current.pending.question;
-    $("approval-action").textContent = current.pending.action ? JSON.stringify(current.pending.action, null, 2) : "";
-    const key = current.id + ":" + current.events.length;
-    if (pendingKey !== key) { $("reply").value = ""; pendingKey = key; }
-  }
+  renderApproval(sameChat ? current : null);
   renderHistory();
   renderThread();
   renderTrash();
@@ -582,11 +604,11 @@ $("task-form").addEventListener("submit", async event => {
   sending = true;
   updateComposer();
   const chatId = selectedChat, version = selectionVersion;
-  const prompt = $("prompt").value, mode = $("mode").value;
+  const prompt = $("prompt").value;
   const files = pendingFiles.map(entry => entry.file);
   try {
     const attachments = await Promise.all(files.map(readUpload));
-    const job = await post("/api/tasks", {prompt, mode, chat_id:chatId, attachments});
+    const job = await post("/api/tasks", {prompt, chat_id:chatId, attachments});
     submittedJobs.add(job.id);
     state.current = job;
     if (version === selectionVersion) {
@@ -603,9 +625,6 @@ $("task-form").addEventListener("submit", async event => {
   } catch (error) { toast(error.message); render(); }
   finally { sending = false; updateComposer(); }
 });
-$("mode").addEventListener("change", () => {
-  $("mode-help").textContent = $("mode").value === "review" ? "Approve each input." : "Actions run without individual approval.";
-});
 $("prompt").addEventListener("keydown", event => {
   if (event.key === "Enter" && !event.shiftKey && !event.isComposing) {
     event.preventDefault();
@@ -613,7 +632,102 @@ $("prompt").addEventListener("keydown", event => {
   }
 });
 $("prompt").addEventListener("input", updateComposer);
-$("attach").addEventListener("click", () => $("file-input").click());
+function setAttachmentMenu(open) {
+  $("attachment-menu").classList.toggle("hidden", !open);
+  $("attach").setAttribute("aria-expanded", String(open));
+}
+$("attach").addEventListener("click", () => {
+  const open = $("attachment-menu").classList.contains("hidden");
+  setAttachmentMenu(open);
+  if (open) $("upload-file").focus();
+});
+$("attachment-control").addEventListener("keydown", event => {
+  if (event.key !== "Escape" || $("attachment-menu").classList.contains("hidden")) return;
+  event.preventDefault();
+  event.stopPropagation();
+  $("attach").focus();
+  setAttachmentMenu(false);
+});
+$("attachment-control").addEventListener("focusout", event => {
+  if (event.relatedTarget && !$("attachment-control").contains(event.relatedTarget)) setAttachmentMenu(false);
+});
+document.addEventListener("click", event => {
+  if (!$("attachment-control").contains(event.target)) setAttachmentMenu(false);
+});
+$("upload-file").addEventListener("click", () => {
+  $("attach").focus();
+  setAttachmentMenu(false);
+  $("file-input").click();
+});
+
+const cameraDialog = $("camera-dialog");
+const cameraPreview = $("camera-preview");
+const capturePhoto = $("capture-photo");
+let cameraRequest = 0;
+
+function releaseCamera() {
+  cameraRequest++;
+  cameraPreview.srcObject?.getTracks().forEach(track => track.stop());
+  cameraPreview.srcObject = null;
+  capturePhoto.disabled = true;
+}
+$("take-photo").addEventListener("click", async () => {
+  $("attach").focus();
+  setAttachmentMenu(false);
+  const phoneLayout = /Android|iPhone|iPad|iPod/.test(navigator.userAgent)
+    || (compactSidebar.matches && navigator.maxTouchPoints > 0);
+  if (phoneLayout || matchMedia("(pointer: coarse)").matches || !navigator.mediaDevices?.getUserMedia) {
+    $("photo-input").click();
+    return;
+  }
+  releaseCamera();
+  const request = cameraRequest;
+  $("camera-status").textContent = "Starting camera…";
+  cameraDialog.showModal();
+  try {
+    const stream = await navigator.mediaDevices.getUserMedia({video:true, audio:false});
+    if (request !== cameraRequest || !cameraDialog.open) {
+      stream.getTracks().forEach(track => track.stop());
+      return;
+    }
+    cameraPreview.srcObject = stream;
+  } catch {
+    if (request !== cameraRequest || !cameraDialog.open) return;
+    cameraDialog.close();
+    toast("Camera unavailable. You can upload a photo instead.");
+  }
+});
+cameraPreview.addEventListener("canplay", () => {
+  if (!cameraDialog.open || !cameraPreview.srcObject) return;
+  $("camera-status").textContent = "";
+  capturePhoto.disabled = false;
+});
+capturePhoto.addEventListener("click", () => {
+  if (!cameraPreview.videoWidth) return;
+  const request = cameraRequest;
+  const canvas = document.createElement("canvas");
+  canvas.width = cameraPreview.videoWidth;
+  canvas.height = cameraPreview.videoHeight;
+  canvas.getContext("2d").drawImage(cameraPreview, 0, 0);
+  capturePhoto.disabled = true;
+  canvas.toBlob(blob => {
+    if (request !== cameraRequest || !cameraDialog.open) return;
+    if (blob) {
+      addFiles([new File([blob], "Photo.jpg", {type:"image/jpeg"})]);
+      cameraDialog.close();
+    } else {
+      capturePhoto.disabled = false;
+      toast("Could not capture the photo.");
+    }
+  }, "image/jpeg", .9);
+});
+$("camera-close").addEventListener("click", () => cameraDialog.close());
+cameraDialog.addEventListener("close", () => { if (!cameraDialog.open) releaseCamera(); });
+window.addEventListener("pagehide", () => {
+  releaseCamera();
+  cameraDialog.close();
+});
+
 const taskSuggestions = {
   research: [
     ["Compare note-taking apps", "Compare three note-taking apps for a small team. Cover offline use, collaboration, and pricing, with links to your sources."],
@@ -694,10 +808,12 @@ starterButtons.forEach(button => {
   });
 });
 refreshTaskSuggestions();
-$("file-input").addEventListener("change", event => {
-  addFiles(event.target.files);
-  event.target.value = "";
-});
+for (const id of ["file-input", "photo-input"]) {
+  $(id).addEventListener("change", event => {
+    addFiles(event.target.files);
+    event.target.value = "";
+  });
+}
 $("prompt").addEventListener("paste", event => {
   if (event.clipboardData.files.length) {
     event.preventDefault();
@@ -767,23 +883,35 @@ $("practice").addEventListener("click", async () => {
   } catch (error) { toast(error.message); }
 });
 async function control(command, answer = "") {
-  if (!state?.current) return;
+  if (!state?.current) return false;
   try {
     await post(`/api/tasks/${state.current.id}/control`, {command, answer});
-    if (command === "autonomous") {
-      $("mode").value = "autonomous";
-      $("mode-help").textContent = "Routine actions run automatically.";
-    }
     await refreshState();
+    return true;
+  } catch (error) {
+    toast(error.message);
+    return false;
   }
-  catch (error) { toast(error.message); }
+}
+async function answerApproval(answer) {
+  if (!answer || !pendingKey || pendingKey === answeredPendingKey) return;
+  const key = pendingKey;
+  answeredPendingKey = key;
+  renderApproval(state.current);
+  if (!await control("answer", answer) && answeredPendingKey === key) {
+    answeredPendingKey = "";
+    render();
+  }
 }
 $("pause").addEventListener("click", () => control(state.current.status === "paused" ? "resume" : "pause"));
 $("stop").addEventListener("click", () => control("stop"));
 $("chat-stop").addEventListener("click", () => control("stop"));
-$("continue-autonomous").addEventListener("click", () => control("autonomous"));
-$("approve").addEventListener("click", () => control("answer", $("reply").value.trim() || "approve"));
-$("deny").addEventListener("click", () => control("answer", "deny"));
+$("approval").addEventListener("submit", event => {
+  event.preventDefault();
+  const reply = $("reply");
+  answerApproval(reply.disabled ? "approve" : reply.value.trim());
+});
+$("deny").addEventListener("click", () => answerApproval("deny"));
 async function manual(action) {
   try { await post("/api/manual", action); await refreshScreen(); }
   catch (error) { toast(error.message); }

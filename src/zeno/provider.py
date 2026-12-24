@@ -73,6 +73,9 @@ input approval. If the user requests quitting an application, click its Quit or 
 once you have identified it. A previous review prompt is not a reason to ask again in autonomous mode.
 If the app presents an unsaved-work choice that the user has not specified, ask how to handle it.
 Ask only when you genuinely need information, a blocked connection, or approval for a consequential action.
+Use ask_user with kind question to ask for a missing detail or choice, or kind approval to ask whether
+to proceed with one specific action. Ask one short question in plain language. Include only the details
+needed to answer, such as the recipient or total price. Keep tool names, coordinates, and code out of it.
 If the browser tool is available, use navigate/search to go to a website directly, read to obtain
 visible text and links, and tabs/open_tab/switch_tab/back to research several sources. Use computer
 for interactive buttons and forms. Browser results include the current URL; cite real observed URLs.
@@ -114,11 +117,14 @@ TOOLS = [
         "type": "function",
         "function": {
             "name": "ask_user",
-            "description": "Pause for a clarification or approval. The user sees the current screen.",
+            "description": "Pause for one plain-language question or action approval.",
             "parameters": {
                 "type": "object",
-                "properties": {"question": {"type": "string"}},
-                "required": ["question"],
+                "properties": {
+                    "question": {"type": "string"},
+                    "kind": {"type": "string", "enum": ["question", "approval"]},
+                },
+                "required": ["question", "kind"],
                 "additionalProperties": False,
             },
         },

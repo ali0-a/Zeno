@@ -182,11 +182,13 @@ a { color: inherit; text-decoration: none; }
     padding: 0;
     background: transparent;
     border: 0;
-    font-size: 16px;
-  }
-  .sidebar-panel:not(.sidebar-open) ~ .main:not(:has(.drawer-open)) #workspace-time {
+    color: var(--text);
     font: 400 clamp(36px, 3vw, 48px)/1.05 Georgia, "Times New Roman", serif;
     letter-spacing: -.045em;
+  }
+  .sidebar-panel:not(.sidebar-open) ~ .main:not(:has(.drawer-open)) #workspace-date { display: contents; }
+  .sidebar-panel:not(.sidebar-open) ~ .main:not(:has(.drawer-open)) #workspace-time {
+    font-weight: inherit;
   }
 }
 .brand { display: grid; place-items: center; min-height: 40px; background: var(--glass-light); border: 1px solid var(--glass-edge); border-radius: 16px; padding: 5px 13px; color: var(--text); font-weight: 650; font-size: 17px; letter-spacing: -.45px; }

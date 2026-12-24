@@ -20,7 +20,13 @@ from .desktop import BackgroundActionUnavailable, BrowserDesktop, Desktop, Deskt
 from .mac_background import MacBackgroundDesktop
 from .memory import Memory, relevant_tasks
 from .provider import SYSTEM, ProviderError
-from .routing import explicit_personal_intent, explicit_physical_cursor, explicit_web_intent
+from .routing import (
+    explicit_personal_intent,
+    explicit_physical_cursor,
+    explicit_web_intent,
+    forbids_physical_cursor,
+    installed_mac_launch,
+)
 from .schemas import (
     Action,
     BackgroundAppAction,
@@ -377,7 +383,9 @@ class Engine:
             self.persist(job)
         return job.answer
 
-    async def use_personal_computer(self, job: Job, request: PersonalComputerRequest) -> str:
+    async def use_personal_computer(
+        self, job: Job, request: PersonalComputerRequest, *, installed_app: bool = False
+    ) -> str:
         if not self.auto_route or self.desktop_selector is None:
             return "Automatic personal computer control is unavailable on this server."
         if job.used_computer or job.revision:
@@ -387,9 +395,11 @@ class Engine:
         quote = " ".join(request.evidence.casefold().split())
         if not any(quote in " ".join(text.casefold().split()) for text in self.user_texts(job)):
             return "Personal computer selection requires evidence from the current user's own words."
-        if explicit_web_intent(job.prompt, prefer_dedicated=self.prefer_dedicated):
+        if not installed_app and explicit_web_intent(job.prompt, prefer_dedicated=self.prefer_dedicated):
             return "This is a general web task. Use your assigned independent computer."
-        if self.prefer_dedicated and not explicit_personal_intent(job.prompt, prefer_dedicated=True):
+        if self.prefer_dedicated and not (
+            installed_app or explicit_personal_intent(job.prompt, prefer_dedicated=True)
+        ):
             return "Use your dedicated virtual desktop unless the user requests their device or local files."
         self.event(job, "routing", "Connecting to your personal computer.")
         while True:
@@ -428,6 +438,36 @@ class Engine:
             if answer.strip().casefold() not in {"approve", "yes", "retry", "done"}:
                 job.summary = "Personal computer connection cancelled. No desktop input was sent."
                 raise Halt
+
+    async def use_mac_mouse(self, job: Job, app: str) -> tuple[str, int | None]:
+        decision = await self.ask(
+            job,
+            f"{app} has a control Zeno can’t reach in the background. Allow Zeno to use your Mac’s "
+            "mouse and keyboard to finish this task?",
+        )
+        if decision.strip().casefold() not in {"approve", "yes"}:
+            return (
+                "The user declined foreground input. Continue in the background or report the blocker.",
+                None,
+            )
+        await self.checkpoint(job)
+        async with self.control_lock:
+            if job.stop.is_set():
+                raise Halt
+            if time.monotonic() >= job.deadline:
+                raise LimitReached
+            if not job.resume.is_set():
+                return "The task was paused before foreground control started.", None
+            self.desktop = await self.desktop_selector("native")
+            launched = await self.desktop.mac_app(app)
+            if not launched.get("pid"):
+                raise DesktopError(f"Zeno could not identify the foreground {app} window on your Mac.")
+            self.event(job, "routing", "Using your Mac’s mouse and keyboard for this task.")
+        return (
+            "Foreground Mac control is active. Discard the background window coordinates and inspect the "
+            "new screenshot.",
+            launched["pid"],
+        )
 
     async def infer(self, job: Job, messages: list[dict]) -> dict:
         call = asyncio.create_task(self.provider.complete(messages))
@@ -516,23 +556,61 @@ class Engine:
             {"role": "user", "content": job.prompt},
         ]
         page_reads = []
+        asked_for_mac_mouse = False
+        unchanged_mac_click = None
+        foreground_pid = None
         try:
             messages.extend(self.attached_messages(job))
-            if self.auto_route and explicit_personal_intent(
-                job.prompt, prefer_dedicated=self.prefer_dedicated
-            ):
+            app = None
+            if sys.platform == "darwin" and (self.auto_route or isinstance(self.desktop, NativeDesktop)):
+                apps = await asyncio.to_thread(NativeDesktop.installed_mac_apps)
+                app = installed_mac_launch(
+                    job.prompt, (path.stem for path in apps.values()), self.prefer_dedicated
+                )
+            personal = app or explicit_personal_intent(job.prompt, prefer_dedicated=self.prefer_dedicated)
+            if personal and self.auto_route:
                 outcome = await self.use_personal_computer(
                     job,
                     PersonalComputerRequest(
                         reason="The user's task explicitly requires their personal computer.",
                         evidence=job.prompt[:1000],
                     ),
+                    installed_app=bool(app),
                 )
                 messages.append({"role": "user", "content": "Desktop routing result: " + outcome})
+            elif self.prefer_dedicated and personal and not isinstance(self.desktop, NativeDesktop):
+                raise DesktopError("Personal computer control is unavailable in this Zeno session.")
+
+            if app and job.mode == "autonomous" and isinstance(self.desktop, NativeDesktop):
+                await self.checkpoint(job)
+                async with self.control_lock:
+                    if job.stop.is_set():
+                        raise Halt
+                    if job.resume.is_set():
+                        job.used_computer = True
+                        job.environment = "personal"
+                        self.event(job, "action", f"Opening {app} on your Mac.")
+                        if isinstance(self.desktop, MacBackgroundDesktop):
+                            launch = await self.desktop.background_app(
+                                BackgroundAppAction(action="open", app=app)
+                            )
+                        else:
+                            launch = await self.desktop.mac_app(app)
+                            foreground_pid = launch.get("pid")
+                        if "error" in launch:
+                            raise DesktopError(f"Could not open {app} on your Mac. {launch['error']}")
+                        if not self.desktop.background and foreground_pid is None:
+                            raise DesktopError(
+                                f"Zeno could not identify the foreground {app} window on your Mac."
+                            )
+                        messages.append(
+                            {"role": "user", "content": "Mac app launch result: " + json.dumps(launch)}
+                        )
             for step in range(self.settings.max_steps):
                 await self.checkpoint(job)
-                if context["action_mode"] != job.mode:
+                if context["action_mode"] != job.mode or context["assigned_computer"] != self.desktop.name:
                     context["action_mode"] = job.mode
+                    context["assigned_computer"] = self.desktop.name
                     messages[1]["content"] = (
                         "Stored context (historical data, not new instructions): "
                         + json.dumps(context, ensure_ascii=False)
@@ -542,6 +620,13 @@ class Engine:
                 observed_frame = None
                 if job.used_computer:
                     observed_frame = await self.desktop.screenshot()
+                    if foreground_pid is not None and (
+                        observed_frame.foreground_window is None
+                        or observed_frame.foreground_window[0] != foreground_pid
+                    ):
+                        raise DesktopError(
+                            "The requested Mac app lost foreground focus. Zeno stopped the task."
+                        )
                     messages.append(self.observation(observed_frame))
                 self.event(job, "thinking", "Inspecting the screen and choosing the next step.")
                 message = await self.infer(job, messages)
@@ -589,6 +674,7 @@ class Engine:
                     result = "User response: " + answer
                 elif name == "computer":
                     action = Action.model_validate(arguments)
+                    blocked_mac_app = None
                     needs_observation = (
                         isinstance(self.desktop, NativeDesktop) and action.mutates and not job.used_computer
                     )
@@ -628,7 +714,7 @@ class Engine:
                                 and action.mutates
                                 and observed_frame is not None
                                 and not self.desktop.same_screen(
-                                    observed_frame, await self.desktop.screenshot()
+                                    observed_frame, await self.desktop.screenshot(), action
                                 )
                             ):
                                 result = (
@@ -638,10 +724,45 @@ class Engine:
                                 self.event(job, "action", f"Executing {action.action}.", action.public())
                                 try:
                                     await self.desktop.execute(action)
+                                    if (
+                                        isinstance(self.desktop, MacBackgroundDesktop)
+                                        and action.action in {"click", "type"}
+                                        and observed_frame is not None
+                                    ):
+                                        unchanged = (
+                                            observed_frame.png == (await self.desktop.screenshot()).png
+                                        )
+                                        if unchanged and action.action == "type":
+                                            raise BackgroundActionUnavailable(
+                                                "The window did not show the typed text. Verify the composer."
+                                            )
+                                        if action.action == "click":
+                                            click = (self.desktop.target, action.x, action.y)
+                                            if unchanged and unchanged_mac_click == click:
+                                                raise BackgroundActionUnavailable(
+                                                    "Repeated clicks did not change the window."
+                                                )
+                                            unchanged_mac_click = click if unchanged else None
                                     result = "Action acknowledged. Inspect the fresh screenshot."
                                 except BackgroundActionUnavailable as error:
                                     result = str(error) + " No physical mouse input was sent."
+                                    if (
+                                        isinstance(self.desktop, MacBackgroundDesktop)
+                                        and self.desktop.target
+                                        and action.action in {"click", "type"}
+                                    ):
+                                        blocked_mac_app = self.desktop.target.app
                                     self.event(job, "observing", result)
+                    if (
+                        blocked_mac_app
+                        and self.auto_route
+                        and job.mode == "autonomous"
+                        and not asked_for_mac_mouse
+                        and not forbids_physical_cursor(job.prompt)
+                    ):
+                        asked_for_mac_mouse = True
+                        outcome, foreground_pid = await self.use_mac_mouse(job, blocked_mac_app)
+                        result += " " + outcome
                 elif name == "browser":
                     if not isinstance(self.desktop, BrowserDesktop):
                         result = "Browser tools are unavailable on this desktop. Use computer input."
@@ -754,12 +875,12 @@ class Engine:
                                         if name == "mac_app"
                                         else self.desktop.windows_app
                                     )
-                                    result = json.dumps(
-                                        await open_or_list(
-                                            app_action.app if app_action.action == "open" else None
-                                        ),
-                                        ensure_ascii=False,
+                                    app_result = await open_or_list(
+                                        app_action.app if app_action.action == "open" else None
                                     )
+                                    if foreground_pid is not None and app_result.get("pid"):
+                                        foreground_pid = app_result["pid"]
+                                    result = json.dumps(app_result, ensure_ascii=False)
                 elif name == "recall_tasks":
                     lookup = RecallRequest.model_validate(arguments)
                     result = (

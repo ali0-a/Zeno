@@ -11,7 +11,7 @@ from PIL import Image
 from zeno.app import create_app
 from zeno.config import Settings
 from zeno.desktop import NativeDesktop, decode_frame
-from zeno.schemas import Action
+from zeno.schemas import Action, Frame
 
 
 class StubMac(NativeDesktop):
@@ -104,3 +104,18 @@ def test_desktop_change_detection_rejects_unrelated_screen():
 
     assert NativeDesktop.same_screen(frame("white"), frame("white"))
     assert not NativeDesktop.same_screen(frame("white"), frame("black"))
+
+
+def test_mac_click_accepts_animation_away_from_the_target():
+    def frame(color, target, window=(123, 5)):
+        image = Image.new("RGB", (240, 160), color)
+        image.paste(target, (0, 0, 80, 80))
+        output = io.BytesIO()
+        image.save(output, format="PNG")
+        return Frame(output.getvalue(), 240, 160, foreground_window=window)
+
+    click = Action(action="click", x=40, y=40)
+    before = frame("black", "white")
+    assert NativeDesktop.same_screen(before, frame("red", "white"), click)
+    assert not NativeDesktop.same_screen(before, frame("red", "blue"), click)
+    assert not NativeDesktop.same_screen(before, frame("black", "white", (123, 6)), click)

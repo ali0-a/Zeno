@@ -7,6 +7,7 @@ import io
 import subprocess
 import sys
 from dataclasses import dataclass
+from pathlib import Path
 
 from PIL import Image, ImageDraw
 
@@ -40,6 +41,7 @@ class MacBackgroundDesktop(NativeDesktop):
         self.focused = None
         self.capture_size = (1280, 800)
         self.select_all = False
+        self.accessibility_pid: int | None = None
 
     async def start(self) -> None:
         if sys.platform != "darwin":
@@ -94,6 +96,35 @@ class MacBackgroundDesktop(NativeDesktop):
                 result[str(name).casefold()] = (str(name), int(app.processIdentifier()))
         return result
 
+    async def _open_window(self, path: Path) -> list[Window]:
+        pid = self._running_bundle_pid(path)
+        if pid is not None:
+            windows = await self._window_list(pid)
+            if windows:
+                return windows
+
+        try:
+            await asyncio.to_thread(
+                subprocess.run,
+                ["/usr/bin/open", "-g", "-a", str(path)],
+                check=True,
+                timeout=12,
+                stdout=subprocess.DEVNULL,
+                stderr=subprocess.DEVNULL,
+            )
+        except (subprocess.SubprocessError, OSError):
+            raise DesktopError("macOS could not open that application in the background.") from None
+
+        # Launch Services can return before the process or its first window exists.
+        for _ in range(40):
+            pid = self._running_bundle_pid(path)
+            if pid is not None:
+                windows = await self._window_list(pid)
+                if windows:
+                    return windows
+            await asyncio.sleep(0.25)
+        raise DesktopError("macOS did not expose an application window after launch.")
+
     def _select(self, window: Window):
         self.target = window
         self.app_pid = window.pid
@@ -111,6 +142,7 @@ class MacBackgroundDesktop(NativeDesktop):
         self.focused = None
         self.cursor = None
         self.select_all = False
+        self.accessibility_pid = None
 
     async def background_app(self, action: MacBackgroundAppAction) -> dict:
         async with self.lock:
@@ -128,47 +160,28 @@ class MacBackgroundDesktop(NativeDesktop):
                     if window.id == action.window_id:
                         return self._select(window)
                 return {"error": "That window is no longer available. List windows again."}
+            windows = None
             if action.app:
-                running = self._running_apps()
                 name = action.app.strip().casefold()
-                match = running.get(name)
-                if not match and action.action == "open":
-                    path = self.installed_mac_apps().get(name)
-                    if not path:
-                        return {"error": "App not found. List installed app names and choose the exact name."}
+                path = self.installed_mac_apps().get(name)
+                if action.action == "open" and path:
                     try:
-                        await asyncio.to_thread(
-                            subprocess.run,
-                            ["/usr/bin/open", "-g", "-a", str(path)],
-                            check=True,
-                            timeout=12,
-                            stdout=subprocess.DEVNULL,
-                            stderr=subprocess.DEVNULL,
-                        )
-                    except (subprocess.SubprocessError, OSError):
-                        return {"error": "macOS could not open that application in the background."}
-                    for _ in range(12):
-                        await asyncio.sleep(0.25)
-                        match = self._running_apps().get(name)
-                        if match:
-                            break
-                if not match:
-                    return {"error": "The requested application is not running."}
-                if self.app_pid != match[1]:
-                    self.target = None
-                    self.focused = None
-                    self.cursor = None
-                self.app_pid = match[1]
+                        windows = await self._open_window(path)
+                    except DesktopError as error:
+                        return {"error": str(error)}
+                    pid = windows[0].pid
+                else:
+                    match = self._running_apps().get(name)
+                    pid = match[1] if match else self._running_bundle_pid(path) if path else None
+                    if pid is None:
+                        return {"error": "App not running. Choose the exact installed app name and open it."}
+                if self.app_pid != pid:
+                    self.reset_target()
+                self.app_pid = pid
             if self.app_pid is None:
                 return {"error": "Choose an installed or running application first."}
-            windows = await self._window_list(self.app_pid)
-            if not windows and action.action == "open":
-                # Apps opening their first window may need a moment.
-                for _ in range(5):
-                    await asyncio.sleep(0.3)
-                    windows = await self._window_list(self.app_pid)
-                    if windows:
-                        break
+            if windows is None:
+                windows = await self._window_list(self.app_pid)
             if len(windows) == 1:
                 return self._select(windows[0])
             return {
@@ -256,6 +269,10 @@ class MacBackgroundDesktop(NativeDesktop):
             raise BackgroundActionUnavailable("Select an application window before operating it.")
         application = self.AX.AXUIElementCreateApplication(self.target.pid)
         self.AX.AXUIElementSetMessagingTimeout(application, 1.5)
+        if self.accessibility_pid != self.target.pid:
+            # Electron exposes its web controls to assistive clients through this attribute.
+            self._set(application, "AXManualAccessibility", True)
+            self.accessibility_pid = self.target.pid
         matches = []
         for candidate in self._get(application, "AXWindows") or []:
             geometry = self._geometry(candidate)

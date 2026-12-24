@@ -88,6 +88,7 @@ class Frame:
     png: bytes
     width: int
     height: int
+    foreground_window: tuple[int, int] | None = None
 
     @property
     def url(self) -> str:

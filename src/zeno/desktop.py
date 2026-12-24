@@ -461,25 +461,90 @@ class NativeDesktop(Desktop):
             buffer = io.BytesIO()
             image.save(buffer, format="PNG")
             frame = decode_frame(buffer.getvalue())
+            return replace(frame, foreground_window=self.foreground_window())
+
+        return await asyncio.to_thread(capture)
+
+    @staticmethod
+    def foreground_window() -> tuple[int, int] | None:
+        if sys.platform == "darwin":
+            import Quartz
+
+            visible = Quartz.CGWindowListCopyWindowInfo(
+                Quartz.kCGWindowListOptionOnScreenOnly | Quartz.kCGWindowListExcludeDesktopElements,
+                Quartz.kCGNullWindowID,
+            )
+            for window in visible or []:
+                if window.get("kCGWindowLayer") == 0:
+                    return int(window["kCGWindowOwnerPID"]), int(window["kCGWindowNumber"])
+        elif sys.platform == "win32":
+            import win32gui
+            import win32process
+            from pywintypes import error as win32_error
+
+            handle = win32gui.GetForegroundWindow()
+            if handle:
+                try:
+                    _, pid = win32process.GetWindowThreadProcessId(handle)
+                    return int(pid), int(handle)
+                except win32_error:
+                    return None
+        return None
+
+    async def focus_window(self, pid: int, window_id: int) -> None:
+        """Bring a verified background target forward without sending mouse or keyboard input."""
+
+        def activate():
             if sys.platform == "darwin":
+                import AppKit
                 import Quartz
 
                 visible = Quartz.CGWindowListCopyWindowInfo(
-                    Quartz.kCGWindowListOptionOnScreenOnly | Quartz.kCGWindowListExcludeDesktopElements,
-                    Quartz.kCGNullWindowID,
+                    Quartz.kCGWindowListOptionIncludingWindow, window_id
                 )
-                for window in visible or []:
-                    if window.get("kCGWindowLayer") == 0:
-                        return replace(
-                            frame,
-                            foreground_window=(
-                                int(window["kCGWindowOwnerPID"]),
-                                int(window["kCGWindowNumber"]),
-                            ),
-                        )
-            return frame
+                if not any(
+                    window.get("kCGWindowNumber") == window_id and window.get("kCGWindowOwnerPID") == pid
+                    for window in visible or []
+                ):
+                    raise DesktopError("The selected app window has closed.")
+                application = AppKit.NSRunningApplication.runningApplicationWithProcessIdentifier_(pid)
+                url = application.bundleURL() if application else None
+                if not url or not url.path():
+                    raise DesktopError("macOS could not identify the selected application bundle.")
+                subprocess.run(
+                    ["/usr/bin/open", "-a", str(url.path())],
+                    check=True,
+                    timeout=12,
+                    stdout=subprocess.DEVNULL,
+                    stderr=subprocess.DEVNULL,
+                )
+            elif sys.platform == "win32":
+                import win32gui
+                import win32process
+                from pywintypes import error as win32_error
 
-        return await asyncio.to_thread(capture)
+                windows.require_interactive_desktop()
+                try:
+                    if (
+                        not win32gui.IsWindow(window_id)
+                        or win32process.GetWindowThreadProcessId(window_id)[1] != pid
+                    ):
+                        raise DesktopError("The selected app window has closed.")
+                    if win32gui.GetForegroundWindow() != window_id:
+                        win32gui.SetForegroundWindow(window_id)
+                except win32_error:
+                    raise DesktopError("Windows could not bring the selected app forward.") from None
+
+        try:
+            await asyncio.to_thread(activate)
+        except (OSError, subprocess.SubprocessError):
+            raise DesktopError("The operating system could not bring the selected app forward.") from None
+        for _ in range(20):
+            current = await asyncio.to_thread(self.foreground_window)
+            if current and current[0] == pid:
+                return
+            await asyncio.sleep(0.15)
+        raise DesktopError("The selected app did not come to the foreground.")
 
     def input_position(self, x: int, y: int) -> tuple[int, int]:
         if sys.platform != "win32" or not hasattr(self, "_windows_screen"):
@@ -580,7 +645,12 @@ class NativeDesktop(Desktop):
             except self.gui.FailSafeException:
                 raise DesktopError("Emergency stop: mouse moved to a screen corner.") from None
             await asyncio.sleep(1.0)
-            return {"opened": match.stem, "pid": await asyncio.to_thread(self._running_bundle_pid, match)}
+            for _ in range(16):
+                pid = await asyncio.to_thread(self._running_bundle_pid, match)
+                if pid is not None:
+                    return {"opened": match.stem, "pid": pid}
+                await asyncio.sleep(0.25)
+            return {"error": "macOS did not report an active process for that application after launch."}
 
     async def windows_app(self, app: str | None = None) -> dict:
         if sys.platform != "win32":

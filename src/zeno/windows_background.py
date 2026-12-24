@@ -217,11 +217,13 @@ class WindowsBackgroundDesktop(NativeDesktop):
             memory.SelectObject(bitmap)
             # PW_RENDERFULLCONTENT asks DWM-backed applications to render their full window.
             if not self.print_window(window.id, memory.GetSafeHdc(), 2):
-                raise DesktopError("The selected app does not support background window capture.")
+                raise BackgroundActionUnavailable(
+                    "The selected app does not support background window capture."
+                )
             pixels = bitmap.GetBitmapBits(True)
             image = Image.frombytes("RGB", (width, height), pixels, "raw", "BGRX", 0, 1)
             if image.getbbox() is None:
-                raise DesktopError("The selected app returned a blank capture. Restore the window and retry.")
+                raise BackgroundActionUnavailable("The selected app returned a blank background capture.")
             return image
         finally:
             if memory is not None:

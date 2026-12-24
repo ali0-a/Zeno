@@ -877,7 +877,8 @@ function updateWorkspaceClock() {
   const now = new Date();
   const clock = $("workspace-clock");
   clock.dateTime = now.toISOString();
-  $("workspace-date").textContent = now.toLocaleDateString(undefined, {weekday:"short", month:"short", day:"numeric"});
+  $("workspace-weekday").textContent = now.toLocaleDateString(undefined, {weekday:"short"});
+  $("workspace-month-day").textContent = now.toLocaleDateString(undefined, {month:"short", day:"numeric"});
   $("workspace-time").textContent = now.toLocaleTimeString(undefined, {hour:"numeric", minute:"2-digit"});
   clock.classList.remove("hidden");
   clearTimeout(workspaceClockTimer);

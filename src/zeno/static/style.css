@@ -296,14 +296,15 @@ input::placeholder, textarea::placeholder { color: var(--muted); }
 .chat-reply .reply-question { color: var(--muted); font-size: 12px; margin: 0 0 4px; }
 .chat-reply .reply-answer { background: var(--accent-soft); padding: 9px 12px; border-radius: 8px; white-space: pre-wrap; }
 .chat-turn .turn-status { color: var(--muted); font-size: 12px; display: flex; gap: 6px; align-items: center; margin: 0 0 8px; }
-.composer-area { width: 100%; max-width: 834px; align-self: center; padding: 0 28px 28px; flex-shrink: 0; }
-.composer { padding: 7px 9px 7px 15px; background: var(--glass); backdrop-filter: blur(22px) saturate(130%); border: 1px solid var(--glass-edge); border-radius: 28px; box-shadow: var(--shadow); }
+.composer-area { --composer-width: 680px; width: 100%; max-width: 834px; align-self: center; padding: 0 28px 28px; flex-shrink: 0; }
+.composer { max-width: var(--composer-width); margin-inline: auto; padding: 7px 9px 7px 15px; background: var(--glass); backdrop-filter: blur(22px) saturate(130%); border: 1px solid var(--glass-edge); border-radius: 28px; box-shadow: var(--shadow); }
 .composer:focus-within { border-color: var(--accent); }
 .composer-row { display: flex; align-items: flex-end; gap: 6px; }
 .composer textarea { flex: 1; min-width: 0; min-height: 36px; max-height: min(176px, 28dvh); border: 0; background: transparent; color: var(--text); outline: none; padding: 6px 2px; resize: none; font-size: 16px; line-height: 1.5; }
 .composer .attachment-list:not(:empty) { padding: 5px 4px 0; }
 .composer-actions { display: flex; flex: none; align-items: center; gap: 3px; }
 .composer-status { width: fit-content; margin: 5px 8px 0; padding: 2px 7px; border-radius: 7px; background: var(--glass); color: var(--secondary-text); font-size: 11px; }
+.composer-status:not(:empty) { margin-inline-start: max(8px, calc((100% - var(--composer-width)) / 2 + 8px)); }
 .composer-status:empty { margin: 0; padding: 0; }
 .composer-icon, .send { display: grid; place-items: center; flex: none; width: 35px; height: 35px; padding: 8px; border: 0; border-radius: 11px; }
 .composer-icon { background: transparent; color: var(--secondary-text); }

@@ -32,6 +32,9 @@ let pendingFiles = [], sending = false, recognition = null, listening = false;
 const maxFileSize = 8 * 1024 * 1024;
 const maxTotalSize = 20 * 1024 * 1024;
 const compactSidebar = matchMedia("(max-width: 780px)");
+const appShell = document.querySelector(".app-shell");
+const sidebarPanel = $("sidebar-panel");
+const sidebarToggle = $("sidebar-toggle");
 let desktopSidebarOpen = localStorage.getItem("zeno_sidebar_collapsed") !== "true";
 let mobileSidebarOpen = false;
 
@@ -39,24 +42,24 @@ function renderSidebar() {
   const sidebar = $("sidebar");
   const modal = compactSidebar.matches && mobileSidebarOpen;
   const open = compactSidebar.matches ? modal : desktopSidebarOpen;
-  sidebar.hidden = !open;
-  $("sidebar-scrim").classList.toggle("hidden", !modal);
+  if (!open && sidebar.contains(document.activeElement)) sidebarToggle.focus({preventScroll:true});
+  sidebar.inert = !open;
+  sidebarPanel.classList.toggle("sidebar-open", open);
   $("page-main").inert = modal;
   if (modal) {
-    sidebar.setAttribute("role", "dialog");
-    sidebar.setAttribute("aria-modal", "true");
+    sidebarPanel.setAttribute("role", "dialog");
+    sidebarPanel.setAttribute("aria-modal", "true");
+    sidebarPanel.setAttribute("aria-labelledby", "sidebar-heading");
   } else {
-    sidebar.removeAttribute("role");
-    sidebar.removeAttribute("aria-modal");
+    sidebarPanel.removeAttribute("role");
+    sidebarPanel.removeAttribute("aria-modal");
+    sidebarPanel.removeAttribute("aria-labelledby");
   }
 
-  const toggle = $("sidebar-toggle");
-  toggle.classList.toggle("hidden", open);
-  toggle.setAttribute("aria-expanded", String(open));
-  const close = $("sidebar-close");
-  const label = modal ? "Close sidebar" : "Collapse sidebar";
-  close.setAttribute("aria-label", label);
-  close.title = label;
+  const label = modal ? "Close sidebar" : open ? "Collapse sidebar" : "Expand sidebar";
+  sidebarToggle.setAttribute("aria-expanded", String(open));
+  sidebarToggle.setAttribute("aria-label", label);
+  sidebarToggle.title = label;
 }
 
 function setSidebarOpen(open) {
@@ -66,8 +69,9 @@ function setSidebarOpen(open) {
     desktopSidebarOpen = open;
     localStorage.setItem("zeno_sidebar_collapsed", String(!open));
   }
+  sidebarToggle.focus({preventScroll:true});
+  appShell.classList.add("sidebar-motion");
   renderSidebar();
-  $(open ? "sidebar-close" : "sidebar-toggle").focus();
 }
 
 function closeMobileSidebar() {
@@ -717,23 +721,19 @@ $("trash-open").addEventListener("click", () => {
   $("conversation").scrollTop = 0;
 });
 $("active-task").addEventListener("click", () => selectChat(state.current.chat_id));
-$("sidebar-toggle").addEventListener("click", () => setSidebarOpen(true));
-$("sidebar-close").addEventListener("click", () => setSidebarOpen(false));
+sidebarToggle.addEventListener("click", () => setSidebarOpen(sidebarToggle.getAttribute("aria-expanded") === "false"));
 $("sidebar-scrim").addEventListener("click", closeMobileSidebar);
 document.addEventListener("keydown", event => {
-  if (event.key === "Escape" && mobileSidebarOpen) {
+  const focusInSidebar = sidebarPanel.contains(document.activeElement);
+  if (event.key === "Escape" && sidebarPanel.classList.contains("sidebar-open") && (mobileSidebarOpen || focusInSidebar)) {
     event.preventDefault();
-    closeMobileSidebar();
+    setSidebarOpen(false);
   }
 });
 compactSidebar.addEventListener("change", () => {
-  const sidebar = $("sidebar");
-  const toggle = $("sidebar-toggle");
-  const focused = document.activeElement;
+  appShell.classList.remove("sidebar-motion");
   mobileSidebarOpen = false;
   renderSidebar();
-  if (sidebar.hidden && sidebar.contains(focused)) toggle.focus();
-  else if (!sidebar.hidden && focused === toggle) $("sidebar-close").focus();
 });
 renderSidebar();
 $("computer-toggle").addEventListener("click", () => setDrawer(!drawerOpen));

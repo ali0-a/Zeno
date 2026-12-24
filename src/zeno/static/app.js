@@ -502,7 +502,6 @@ function render() {
   updateComposer();
   $("chat-stop").classList.toggle("hidden", !busy || !sameChat);
   $("chat-stop").disabled = current?.status === "stopping";
-  $("prompt").placeholder = selectedChat ? "Reply to Zeno…" : "Message Zeno…";
   $("practice").disabled = busy;
   $("practice").classList.toggle("hidden", (state.default_backend || state.backend) !== "browser");
   $("pause").disabled = !current || !["running", "paused"].includes(current.status);

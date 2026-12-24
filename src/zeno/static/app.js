@@ -6,14 +6,14 @@ const names = {running:"Working", paused:"Paused", awaiting_approval:"Your input
 const themeButtons = document.querySelectorAll("[data-theme-choice]");
 function applyTheme(theme) {
   document.documentElement.dataset.theme = theme;
-  document.querySelector('meta[name="theme-color"]').content = theme === "dark" ? "#000000" : "#f8f7f2";
+  document.querySelector('meta[name="theme-color"]').content = theme === "dark" ? "#142b3a" : "#adc6d0";
   themeButtons.forEach(button => button.setAttribute("aria-pressed", String(button.dataset.themeChoice === theme)));
 }
 themeButtons.forEach(button => button.addEventListener("click", () => {
   localStorage.setItem("zeno_theme", button.dataset.themeChoice);
   applyTheme(button.dataset.themeChoice);
 }));
-applyTheme(localStorage.getItem("zeno_theme") === "light" ? "light" : "dark");
+applyTheme(localStorage.getItem("zeno_theme") === "dark" ? "dark" : "light");
 
 let token = sessionStorage.getItem("zeno_token") || "";
 const hash = new URLSearchParams(location.hash.slice(1));

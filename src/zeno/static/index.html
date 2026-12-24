@@ -1,9 +1,9 @@
 <!doctype html>
-<html lang="en" data-theme="dark">
+<html lang="en" data-theme="light">
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
-  <meta name="theme-color" content="#000000">
+  <meta name="theme-color" content="#adc6d0">
   <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
   <title>Zeno</title>
   <link rel="manifest" href="/manifest.webmanifest">
@@ -45,8 +45,8 @@
           <button id="active-task" class="button secondary hidden">Task running ↗</button>
           <button id="computer-toggle" class="button secondary computer-toggle" aria-expanded="false" aria-controls="computer-panel"><svg aria-hidden="true" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7"><rect x="3" y="4" width="18" height="13" rx="2"/><path d="M12 17v4m-4 0h8" stroke-linecap="round"/></svg><span>Computer</span></button>
           <div class="theme-switch" role="group" aria-label="Color theme">
-            <button type="button" data-theme-choice="light" aria-label="Light theme" title="Light theme" aria-pressed="false">☀</button>
-            <button type="button" data-theme-choice="dark" aria-label="Dark theme" title="Dark theme" aria-pressed="true">☾</button>
+            <button type="button" data-theme-choice="light" aria-label="Light theme" title="Light theme" aria-pressed="true">☀</button>
+            <button type="button" data-theme-choice="dark" aria-label="Dark theme" title="Dark theme" aria-pressed="false">☾</button>
           </div>
         </div>
       </header>
@@ -67,6 +67,14 @@
               <input id="reply" placeholder="Optional reply…">
               <div class="approval-buttons"><button id="continue-autonomous" class="button secondary hidden">Continue autonomously</button><button id="deny" class="button secondary">Decline</button><button id="approve" class="button primary">Approve / send</button></div>
             </div>
+            <div id="task-starters" class="task-starters" aria-label="Task starters">
+              <div class="starter-grid" id="starter-grid">
+                <button class="starter" type="button" data-starter="research"><span>Compare note-taking apps</span><span aria-hidden="true">↗</span></button>
+                <button class="starter" type="button" data-starter="task"><span>Draft a meeting agenda</span><span aria-hidden="true">↗</span></button>
+                <button class="starter" type="button" data-starter="file"><span>Summarize a PDF</span><span aria-hidden="true">↗</span></button>
+              </div>
+              <button class="practice" id="practice" type="button">Try a practice task</button>
+            </div>
             <form id="task-form" class="composer">
               <div id="attachment-list" class="attachment-list" aria-live="polite"></div>
               <label class="sr-only" for="prompt">Message Zeno</label>
@@ -82,14 +90,6 @@
               </div>
               <p class="sr-only" id="mode-help">Routine actions run automatically.</p>
             </form>
-            <div id="task-starters" class="task-starters" aria-label="Task starters">
-              <div class="starter-grid" id="starter-grid">
-                <button class="starter" type="button" data-starter="research"><span>Compare note-taking apps</span><span aria-hidden="true">↗</span></button>
-                <button class="starter" type="button" data-starter="task"><span>Draft a meeting agenda</span><span aria-hidden="true">↗</span></button>
-                <button class="starter" type="button" data-starter="file"><span>Summarize a PDF</span><span aria-hidden="true">↗</span></button>
-              </div>
-              <button class="practice" id="practice" type="button">Try a practice task</button>
-            </div>
           </div>
         </section>
         <aside id="computer-panel" class="computer-panel computer-drawer hidden" aria-label="Agent computer">

@@ -6,8 +6,8 @@
   "start_url": "/",
   "scope": "/",
   "display": "standalone",
-  "background_color": "#000000",
-  "theme_color": "#000000",
+  "background_color": "#adc6d0",
+  "theme_color": "#adc6d0",
   "icons": [
     { "src": "/static/icons/zeno-192.png", "sizes": "192x192", "type": "image/png" },
     { "src": "/static/icons/zeno-512.png", "sizes": "512x512", "type": "image/png" },

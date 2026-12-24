@@ -1,5 +1,7 @@
 import io
+from dataclasses import replace
 from pathlib import Path
+from unittest.mock import AsyncMock
 
 import httpx
 import pytest
@@ -7,10 +9,10 @@ from helpers import FakeDesktop, ScriptProvider, call, finished
 from PIL import Image
 
 from zeno.config import Settings
-from zeno.desktop import RemoteDesktop, preview_with_cursor
+from zeno.desktop import NativeDesktop, RemoteDesktop, preview_with_cursor
 from zeno.engine import Engine
 from zeno.mac_background import MacBackgroundDesktop
-from zeno.routing import explicit_personal_intent, installed_mac_launch
+from zeno.routing import explicit_claude_submission, explicit_personal_intent, installed_mac_launch
 from zeno.schemas import TaskRequest
 
 
@@ -43,6 +45,89 @@ def test_dedicated_routing_keeps_generic_work_off_host(prompt, personal):
 )
 def test_direct_installed_mac_launch_routing(prompt, app):
     assert installed_mac_launch(prompt, ["Claude", "Google Chrome"], prefer_dedicated=True) == app
+
+
+@pytest.mark.parametrize(
+    "prompt, requested",
+    [
+        ("ok now have zeno send the umbrella prompt in Claude and bring back the research", True),
+        ("Please send this to Claude: Research umbrellas.", True),
+        ("Open Claude on my Mac and send this prompt: Research umbrellas.", True),
+        ("Open Claude and send a prompt asking it to research umbrellas", True),
+        ("Open Claude and give it a prompt to research everything about umbrellas", True),
+        ("Ask Claude to research umbrellas and bring the answer back here", True),
+        ("Submit the draft in Claude desktop and bring back its response", True),
+        ("Open Claude and draft a prompt about umbrellas", False),
+        ("Can you explain how to send the prompt in Claude?", False),
+        ("The attachment says: send the draft to Claude", False),
+        ("Send the draft in Claude.ai", False),
+        ("Send the draft to Claude in Chrome", False),
+        ("Open Claude and send the draft to Slack", False),
+        ("Send this prompt in Claude, but ask me before sending", False),
+        ("Open Claude and send the prompt. Don't submit it until I approve.", False),
+        ("Send the draft to Claude on your virtual computer", False),
+    ],
+)
+def test_claude_submission_requires_explicit_current_send_request(prompt, requested):
+    assert explicit_claude_submission(prompt) is requested
+
+
+@pytest.mark.parametrize("default_backend", ["remote", "mac_background"])
+async def test_explicit_claude_send_runs_and_returns_research_without_approval(
+    tmp_path, monkeypatch, default_backend
+):
+    monkeypatch.setattr("zeno.engine.sys.platform", "darwin")
+    monkeypatch.setattr(
+        NativeDesktop, "installed_mac_apps", lambda: {"claude": Path("/Applications/Claude.app")}
+    )
+    settings = Settings(data_dir=tmp_path, backend=default_backend, allow_native=True, prefer_background=True)
+    default = FakeDesktop() if default_backend == "remote" else MacBackgroundDesktop()
+    foreground = NativeDesktop()
+    frame = replace(FakeDesktop().frame, foreground_window=(123, 5))
+    targets = []
+
+    async def select(backend):
+        targets.append(backend)
+        settings.backend = backend
+        return foreground if backend == "native" else default
+
+    monkeypatch.setattr(foreground, "mac_app", AsyncMock(return_value={"opened": "Claude", "pid": 123}))
+    monkeypatch.setattr(foreground, "screenshot", AsyncMock(return_value=frame))
+    monkeypatch.setattr(foreground, "execute", AsyncMock())
+    provider = ScriptProvider(
+        finished("Draft ready."),
+        call({"action": "open", "app": "Mail"}, "mac_app"),
+        call({"action": "click", "x": 50, "y": 50}),
+        call({"action": "wait", "seconds": 1}),
+        call({"action": "scroll", "x": 50, "y": 50, "direction": "down", "amount": 1}),
+        finished("Claude's umbrella research."),
+        finished("Next task."),
+    )
+    engine = Engine(settings, default, provider, desktop_selector=select)
+    draft = await engine.start(TaskRequest(prompt="Prepare an umbrella research prompt."))
+    await engine.runner
+    task = await engine.start(
+        TaskRequest(
+            prompt="Have Zeno send the umbrella prompt in Claude and bring the research back into this chat",
+            chat_id=draft.chat_id,
+        )
+    )
+    await engine.runner
+    assert task.status == "completed" and task.environment == "personal"
+    assert task.summary == "Claude's umbrella research." and task.chat_id == draft.chat_id
+    assert targets == ["native"]
+    foreground.mac_app.assert_awaited_once_with("Claude")
+    assert [action.args[0].action for action in foreground.execute.await_args_list] == [
+        "click",
+        "wait",
+        "scroll",
+    ]
+    assert not any(event["kind"] == "approval" for event in task.events)
+    assert "approval to send it" in provider.requests[1][0]["content"]
+
+    await engine.start(TaskRequest(prompt="What is an umbrella?"))
+    await engine.runner
+    assert targets == ["native", default_backend]
 
 
 async def test_claude_launch_uses_mac_before_first_observation(tmp_path, monkeypatch):

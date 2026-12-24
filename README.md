@@ -7,7 +7,7 @@ Zeno uses **Claude Haiku 5.5 through OpenRouter** (`anthropic/claude-haiku-5.5`)
 
 - A working dashboard with task entry, live screenshots, action history and manual takeover.
 - A screenshot → model tool call → validated mouse/keyboard action → screenshot loop.
-- Autonomous mode by default, with optional review of each action, one task at a time.
+- One task at a time, with routine steps handled automatically and questions shown when input is needed.
 - Pause, resume, stop, user questions, configurable task limits (80 turns / 15 minutes by default).
 - Direct browser navigation, web search, reading visible page text and links, multiple tabs, and downloads.
 - Task plans, progress notes, and downloadable Markdown, text and CSV results.
@@ -62,8 +62,8 @@ Open the **private dashboard link printed in the terminal**. Its temporary sessi
 access to the computer controls; it is different from your AI API key. A new launch changes it.
 Keep the dashboard bound to loopback. Close Zeno with Ctrl+C in its terminal.
 
-Select **Try a practice task**, then send the suggested prompt. Autonomous mode runs routine inputs
-automatically. Select **Review each action** if you want to confirm inputs. Check the saved receipt in the computer view.
+Select **Try a practice task**, then send the suggested prompt. Zeno runs routine inputs automatically.
+When Zeno needs a decision or approval, it asks in the conversation. Check the saved receipt in the computer view.
 The practice note lives only in its browser tab. This is an observable test, not a persistent document.
 
 The browser preview uses a fresh Chromium context per application launch. For autonomous research, ask
@@ -193,10 +193,8 @@ within 14 days. Zeno permanently removes expired chat records and their task fil
 cleanup while the server is running. Deleted chats are excluded from recall and chat history immediately.
 Separately saved preferences can be managed in Memory.
 
-In **autonomous mode**, Zeno performs routine inputs independently and asks for clarification or
-approval for consequential actions. In **review mode**, Zeno waits for approval before each input.
-Select **Continue autonomously** during a routine review prompt to finish the current task without repeated
-input approvals. Use review mode when every input needs human authorization.
+Zeno performs routine inputs independently and asks for clarification or approval during the task
+when it needs your input. API clients can request `mode: "review"` to confirm each input.
 
 Pause before clicking the live screen or using its typing controls. Resume replans from a fresh
 screenshot, discarding a plan made before takeover. Stop blocks future input and cancels an outstanding

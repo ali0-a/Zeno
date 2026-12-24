@@ -60,7 +60,7 @@ if (-not (Test-Path .env.local)) { Copy-Item .env.example .env.local }
 Open Chrome to use the dashboard, including the microphone button for dictation and attachment uploads.
 For a dedicated virtual desktop, configure a private Linux worker from the `cloud-agent`
 branch with `ZENO_DEFAULT_COMPUTER=dedicated`, `ZENO_WORKER_URL` and `ZENO_WORKER_TOKEN_FILE`.
-Autonomous mode is the default. Select **Review each action** to confirm inputs manually.
+Zeno handles routine steps automatically and asks in the task when it needs your input or approval.
 Ask "Use the open Notepad window on my Windows PC and type a short note" to try background control.
 It captures that window and uses Windows UI Automation for supported clicks, text entry, and scrolling.
 The purple cursor is visible in the Computer panel. Keep the target window open and restored.

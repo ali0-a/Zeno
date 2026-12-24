@@ -199,6 +199,31 @@ async def test_default_mode_handles_all_routine_inputs_automatically(tmp_path):
     assert not any(event["kind"] == "approval" for event in job.events)
 
 
+@pytest.mark.parametrize(
+    ("kind", "question", "answer"),
+    [
+        ("approval", "Send the draft to the project team?", "approve"),
+        ("question", "Which folder should I use?", "The project folder."),
+    ],
+)
+async def test_default_task_waits_for_the_specific_request(tmp_path, kind, question, answer):
+    subject = engine(
+        tmp_path,
+        call({"action": "click", "x": 10, "y": 12}),
+        call({"kind": kind, "question": question}, "ask_user"),
+        finished("Done"),
+    )
+    job = await subject.start(TaskRequest(prompt="Help me prepare the project update"))
+    await until(lambda: job.status == "awaiting_approval")
+    assert [action.action for action in subject.desktop.actions] == ["click"]
+    assert job.pending == {"kind": kind, "question": question, "action": None}
+    assert not subject.runner.done()
+    subject.decide(job, answer)
+    await subject.runner
+    assert job.replies == [{"question": question, "answer": answer}]
+    assert job.status == "completed"
+
+
 async def test_continue_autonomously_releases_only_routine_review_actions(tmp_path):
     subject = engine(
         tmp_path,

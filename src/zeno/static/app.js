@@ -647,14 +647,28 @@ const taskSuggestions = {
   ],
 };
 const starterButtons = document.querySelectorAll("[data-starter]");
+const reduceSuggestionMotion = matchMedia("(prefers-reduced-motion: reduce)");
+const suggestionFade = {duration:220, easing:"ease-in-out"};
 let suggestionTimer;
 
 function refreshTaskSuggestions() {
   starterButtons.forEach(button => {
     const options = taskSuggestions[button.dataset.starter].filter(([, prompt]) => prompt !== button.dataset.prompt);
     const [label, prompt] = options[Math.floor(Math.random() * options.length)];
-    button.firstElementChild.textContent = label;
+    const current = button.querySelector(".starter-label > span");
+    const previousLabel = current.textContent;
+    const fade = button.dataset.prompt && !reduceSuggestionMotion.matches;
+    current.getAnimations().forEach(animation => animation.cancel());
+    current.nextElementSibling?.remove();
+    current.textContent = label;
     button.dataset.prompt = prompt;
+    if (fade) {
+      const outgoing = node("span", previousLabel);
+      outgoing.setAttribute("aria-hidden", "true");
+      current.after(outgoing);
+      outgoing.animate([{opacity:1}, {opacity:0}], suggestionFade).onfinish = () => outgoing.remove();
+      current.animate([{opacity:0}, {opacity:1}], suggestionFade);
+    }
   });
   clearInterval(suggestionTimer);
   suggestionTimer = setInterval(() => {
@@ -665,14 +679,20 @@ function refreshTaskSuggestions() {
   }, 15000);
 }
 
-starterButtons.forEach(button => button.addEventListener("click", () => {
-  const prompt = $("prompt");
-  if (!prompt.value.trim()) prompt.value = button.dataset.prompt;
-  prompt.focus();
-  prompt.setSelectionRange(prompt.value.length, prompt.value.length);
-  updateComposer();
-  if (button.dataset.starter === "file" && !pendingFiles.length) $("file-input").click();
-}));
+starterButtons.forEach(button => {
+  const settleLabel = () => button.querySelector(".starter-label").getAnimations({subtree:true})
+    .forEach(animation => animation.finish());
+  button.addEventListener("pointerenter", settleLabel);
+  button.addEventListener("focus", settleLabel);
+  button.addEventListener("click", () => {
+    const prompt = $("prompt");
+    if (!prompt.value.trim()) prompt.value = button.dataset.prompt;
+    prompt.focus();
+    prompt.setSelectionRange(prompt.value.length, prompt.value.length);
+    updateComposer();
+    if (button.dataset.starter === "file" && !pendingFiles.length) $("file-input").click();
+  });
+});
 refreshTaskSuggestions();
 $("file-input").addEventListener("change", event => {
   addFiles(event.target.files);

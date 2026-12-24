@@ -21,6 +21,7 @@ from .mac_background import MacBackgroundDesktop
 from .memory import Memory, relevant_tasks
 from .provider import SYSTEM, ProviderError
 from .routing import (
+    explicit_claude_submission,
     explicit_personal_intent,
     explicit_physical_cursor,
     explicit_web_intent,
@@ -116,6 +117,7 @@ class Engine:
         self.auto_route = bool(
             settings.allow_native and self.default_backend in {"browser", "remote"} and desktop_selector
         )
+        self.task_backend_override = False
         self.jobs: dict[str, Job] = {}
         self.current: Job | None = None
         self.runner: asyncio.Task | None = None
@@ -319,9 +321,12 @@ class Engine:
         async with self.start_lock:
             if self.runner and not self.runner.done():
                 raise ValueError("A task is already active. Stop it before starting another.")
-            if self.auto_route and self.settings.backend != self.default_backend:
+            if (
+                self.auto_route or self.task_backend_override
+            ) and self.settings.backend != self.default_backend:
                 async with self.control_lock:
                     self.desktop = await self.desktop_selector(self.default_backend)
+            self.task_backend_override = False
             if self.desktop.unavailable:
                 raise ValueError("Restart the desktop after the uncertain action result.")
             if isinstance(self.desktop, (MacBackgroundDesktop, WindowsBackgroundDesktop)):
@@ -384,7 +389,12 @@ class Engine:
         return job.answer
 
     async def use_personal_computer(
-        self, job: Job, request: PersonalComputerRequest, *, installed_app: bool = False
+        self,
+        job: Job,
+        request: PersonalComputerRequest,
+        *,
+        installed_app: bool = False,
+        foreground: bool = False,
     ) -> str:
         if not self.auto_route or self.desktop_selector is None:
             return "Automatic personal computer control is unavailable on this server."
@@ -411,6 +421,7 @@ class Engine:
                     use_background = (
                         sys.platform in {"darwin", "win32"}
                         and self.settings.prefer_background
+                        and not foreground
                         and not explicit_physical_cursor(job.prompt)
                     )
                     background_backend = (
@@ -559,6 +570,7 @@ class Engine:
         asked_for_mac_mouse = False
         unchanged_mac_click = None
         foreground_pid = None
+        claude_submission = False
         try:
             messages.extend(self.attached_messages(job))
             app = None
@@ -567,6 +579,9 @@ class Engine:
                 app = installed_mac_launch(
                     job.prompt, (path.stem for path in apps.values()), self.prefer_dedicated
                 )
+                if "claude" in apps and explicit_claude_submission(job.prompt):
+                    app = apps["claude"].stem
+                    claude_submission = job.mode == "autonomous" and not forbids_physical_cursor(job.prompt)
             personal = app or explicit_personal_intent(job.prompt, prefer_dedicated=self.prefer_dedicated)
             if personal and self.auto_route:
                 outcome = await self.use_personal_computer(
@@ -576,6 +591,7 @@ class Engine:
                         evidence=job.prompt[:1000],
                     ),
                     installed_app=bool(app),
+                    foreground=claude_submission,
                 )
                 messages.append({"role": "user", "content": "Desktop routing result: " + outcome})
             elif self.prefer_dedicated and personal and not isinstance(self.desktop, NativeDesktop):
@@ -587,6 +603,14 @@ class Engine:
                     if job.stop.is_set():
                         raise Halt
                     if job.resume.is_set():
+                        if (
+                            claude_submission
+                            and isinstance(self.desktop, MacBackgroundDesktop)
+                            and self.settings.allow_native
+                            and self.desktop_selector
+                        ):
+                            self.desktop = await self.desktop_selector("native")
+                            self.task_backend_override = True
                         job.used_computer = True
                         job.environment = "personal"
                         self.event(job, "action", f"Opening {app} on your Mac.")
@@ -606,6 +630,15 @@ class Engine:
                         messages.append(
                             {"role": "user", "content": "Mac app launch result: " + json.dumps(launch)}
                         )
+            if claude_submission:
+                messages[0]["content"] += (
+                    "\nFor this task, the user's current request to submit the specified prompt to Claude "
+                    "is approval to send it and operate Claude on the Mac. Continue without requesting "
+                    "duplicate approval. Verify the prompt and destination, submit once, and verify it "
+                    "appears in the conversation before waiting for the answer. If it is already submitted "
+                    "in the intended conversation, read the existing answer. Bring the response back in "
+                    "your final reply when requested. Keep the desktop work in Claude."
+                )
             for step in range(self.settings.max_steps):
                 await self.checkpoint(job)
                 if context["action_mode"] != job.mode or context["assigned_computer"] != self.desktop.name:
@@ -829,6 +862,13 @@ class Engine:
                         result = "The personal desktop is not selected. Use the assigned environment."
                     elif sys.platform != expected_platform:
                         result = "This application tool is unavailable on the current operating system."
+                    elif (
+                        claude_submission
+                        and isinstance(arguments, dict)
+                        and arguments.get("action") == "open"
+                        and str(arguments.get("app", "")).strip().casefold() != app.casefold()
+                    ):
+                        result = "This task is scoped to Claude. Continue in the current Claude window."
                     else:
                         background = isinstance(
                             self.desktop, (MacBackgroundDesktop, WindowsBackgroundDesktop)

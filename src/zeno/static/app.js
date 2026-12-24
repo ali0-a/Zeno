@@ -872,12 +872,26 @@ if (window.isSecureContext && "serviceWorker" in navigator) {
   }
 }
 
+let workspaceClockTimer;
+function updateWorkspaceClock() {
+  const now = new Date();
+  const clock = $("workspace-clock");
+  clock.dateTime = now.toISOString();
+  $("workspace-date").textContent = now.toLocaleDateString(undefined, {weekday:"short", month:"short", day:"numeric"});
+  $("workspace-time").textContent = now.toLocaleTimeString(undefined, {hour:"numeric", minute:"2-digit"});
+  clock.classList.remove("hidden");
+  clearTimeout(workspaceClockTimer);
+  workspaceClockTimer = setTimeout(updateWorkspaceClock, 60000 - now.getTime() % 60000);
+}
+
 document.addEventListener("visibilitychange", () => {
   if (!document.hidden) {
+    updateWorkspaceClock();
     refreshState();
     refreshScreen();
   }
 });
+updateWorkspaceClock();
 refreshState();
 setInterval(refreshState, 1000);
 setInterval(refreshScreen, 1200);

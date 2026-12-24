@@ -315,7 +315,9 @@ input::placeholder, textarea::placeholder { color: var(--muted); }
 .task-starters { margin-bottom: 11px; }
 .starter-grid { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 8px; }
 .starter { display: flex; align-items: center; justify-content: space-between; gap: 8px; min-height: 46px; border: 1px solid var(--glass-edge); border-radius: 14px; padding: 8px 12px; background: var(--glass-light); color: var(--text); text-align: left; line-height: 1.25; }
-.starter > span:first-child { min-width: 0; overflow-wrap: anywhere; }
+.starter-label { display: grid; flex: 1; min-width: 0; overflow-wrap: anywhere; }
+.starter-label > span { grid-area: 1 / 1; align-self: center; }
+.starter-label [aria-hidden="true"] { pointer-events: none; }
 .starter:hover { border-color: var(--accent); color: var(--text); background: var(--surface); }
 .starter > span:last-child { color: var(--accent-text); }
 .practice { margin: 7px 0 0; padding: 3px 8px; background: var(--glass-light); border: 0; border-radius: 6px; color: var(--secondary-text); font-size: 12px; }
@@ -427,7 +429,7 @@ input::placeholder, textarea::placeholder { color: var(--muted); }
   .composer-area { padding: 0 14px 14px; }
   .composer { padding: 9px 10px; border-radius: 20px; }
   .starter-grid { gap: 6px; }
-  .starter { min-height: 55px; gap: 4px; padding: 7px; font-size: 12px; }
+  .starter { min-height: 61px; gap: 4px; padding: 7px; font-size: 12px; }
 }
 @media (prefers-reduced-motion: reduce) {
   #dictate.listening, .computer-drawer { animation: none; }

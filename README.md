@@ -1,7 +1,7 @@
 # Zeno
 
 Your own personal computer agent, inspired by the experience of handing work to a personal assistant.
-Zeno uses **Claude Haiku 5.5 through OpenRouter** (`anthropic/claude-haiku-5.5`).
+The default model is **Claude Haiku 5.5 through OpenRouter** (`anthropic/claude-haiku-5.5`).
 
 ## Current milestone
 
@@ -51,8 +51,8 @@ cp .env.example .env.local
 On Windows, activate using `.venv\Scripts\Activate.ps1`, and use
 `Copy-Item .env.example .env.local` for the last command.
 
-Edit `.env.local` locally and set `OPENROUTER_API_KEY`. Never paste the key into chat, the dashboard,
-or a tracked file. Then:
+You can keep an existing OpenRouter key in `.env.local`. Start Zeno, then use **API Keys** in the
+private dashboard to add or select a model connection. Keep keys out of chats and tracked files.
 
 ```sh
 python -m zeno
@@ -61,6 +61,21 @@ python -m zeno
 Open the **private dashboard link printed in the terminal**. Its temporary session code grants
 access to the computer controls; it is different from your AI API key. A new launch changes it.
 Keep the dashboard bound to loopback. Close Zeno with Ctrl+C in its terminal.
+
+### Choose a model in the dashboard
+
+Open **API Keys → Add connection**. Choose OpenRouter, OpenAI, Anthropic, Google Gemini, or an
+OpenAI-compatible provider. Enter the model ID and API key, then select **Use model** on the saved
+connection. A custom provider also needs the trusted HTTPS base URL for its Chat Completions API,
+such as `https://provider.example/v1/`. Choose a model with image input and function calling so
+Zeno can see screenshots and use its computer tools.
+
+Keys are stored on the Zeno host in its data folder with owner-only file permissions on macOS and
+Linux. The dashboard masks saved keys and allows replacement or removal. The existing OpenRouter
+environment connection remains available. You can switch the active model between tasks without
+restarting Zeno.
+
+### Try the browser preview
 
 Select **Try a practice task**, then send the suggested prompt. Zeno runs routine inputs automatically.
 When Zeno needs a decision or approval, it asks in the conversation. Check the saved receipt in the computer view.

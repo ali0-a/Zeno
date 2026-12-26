@@ -14,10 +14,11 @@ from pydantic import BaseModel, ConfigDict, Field
 from starlette.middleware.trustedhost import TrustedHostMiddleware
 
 from .config import Settings
+from .connections import ENVIRONMENT, ConnectionInput, ConnectionStore, SavedConnections
 from .desktop import BrowserDesktop, DesktopError, NativeDesktop, RemoteDesktop, preview_with_cursor
 from .engine import ACTIVE, Engine
 from .mac_background import MacBackgroundDesktop
-from .provider import OpenRouter
+from .provider import ChatCompletions
 from .schemas import Action, Preference, TaskRequest
 from .windows_background import WindowsBackgroundDesktop
 
@@ -43,6 +44,8 @@ class DesktopTarget(BaseModel):
 def create_app(settings: Settings | None = None, desktop=None, provider=None) -> FastAPI:
     settings = settings or Settings.load()
     desktop_cache = {}
+    connections = ConnectionStore(settings)
+    connection_lock = asyncio.Lock()
 
     async def activate_backend(backend: str):
         nonlocal desktop
@@ -91,7 +94,7 @@ def create_app(settings: Settings | None = None, desktop=None, provider=None) ->
         nonlocal desktop, provider
         cleanup = None
         app.state.dedicated_unavailable = False
-        provider = provider or OpenRouter(settings)
+        provider = provider or ChatCompletions(settings, connection=connections.current)
         if desktop is None:
             if settings.prefer_dedicated and settings.backend == "browser":
                 settings.backend = "remote"
@@ -208,14 +211,15 @@ def create_app(settings: Settings | None = None, desktop=None, provider=None) ->
         browser = await desktop.info() if isinstance(desktop, BrowserDesktop) else None
         return {
             "name": "Zeno",
-            "model": settings.model,
+            "model": connections.current.model,
+            "model_connection": connections.current.public()["name"],
             "backend": settings.backend,
             "default_backend": engine.default_backend,
             "dedicated_unavailable": app.state.dedicated_unavailable,
             "allow_native": settings.allow_native,
             "platform": sys.platform,
             "computer": desktop.name,
-            "key_configured": bool(settings.api_key),
+            "key_configured": connections.current.public()["key_configured"],
             "max_steps": settings.max_steps,
             "max_seconds": settings.max_seconds,
             "current": engine.current.public() if engine.current else None,
@@ -255,14 +259,94 @@ def create_app(settings: Settings | None = None, desktop=None, provider=None) ->
                 raise HTTPException(503, "Could not connect to the selected desktop.") from None
             return {"backend": settings.backend, "computer": desktop.name}
 
+    @app.get("/api/connections")
+    async def list_connections():
+        return connections.public()
+
+    async def save_connection_change(saved: SavedConnections):
+        engine = app.state.engine
+        current = connections.current
+        next_connection = next(
+            (item for item in saved.connections if item.id == saved.active), connections.environment
+        )
+        replacing = next_connection != current
+        if replacing and engine.runner and not engine.runner.done():
+            raise HTTPException(409, "Wait for the current task to end before changing its model connection.")
+        next_provider = ChatCompletions(settings, connection=next_connection) if replacing else None
+        try:
+            await asyncio.to_thread(connections.commit, saved)
+        except OSError:
+            if next_provider:
+                await next_provider.close()
+            raise HTTPException(503, "Zeno could not save API connections to its data folder.") from None
+        if next_provider:
+            previous = engine.provider
+            engine.provider = next_provider
+            await previous.close()
+        return connections.public()
+
+    @app.post("/api/connections", status_code=201)
+    @app.put("/api/connections/{connection_id}")
+    async def upsert_connection(request: Request, connection_id: str | None = None):
+        # FastAPI's default validation response can reflect raw request inputs.
+        try:
+            body = ConnectionInput.model_validate(await request.json())
+        except ValueError:
+            raise HTTPException(422, "Check the provider, model ID, API base URL, and key format.") from None
+        async with connection_lock:
+            existing = connections.get(connection_id) if connection_id else None
+            if connection_id == ENVIRONMENT:
+                raise HTTPException(400, "Change this connection in Zeno’s environment settings.")
+            if connection_id and not existing:
+                raise HTTPException(404, "API connection not found.")
+            if not existing and len(connections.saved.connections) >= 24:
+                raise HTTPException(409, "Remove an unused connection before adding another.")
+            try:
+                connection = connections.prepare(body, existing)
+            except ValueError as error:
+                raise HTTPException(422, str(error)) from None
+            items = [
+                connection if item.id == connection.id else item for item in connections.saved.connections
+            ]
+            if not existing:
+                items.append(connection)
+            active_id = connections.saved.active
+            if not connections.current.api_key.get_secret_value():
+                active_id = connection.id
+            return await save_connection_change(SavedConnections(active=active_id, connections=items))
+
+    @app.post("/api/connections/{connection_id}/activate")
+    async def activate_connection(connection_id: str):
+        async with connection_lock:
+            connection = connections.get(connection_id)
+            if not connection:
+                raise HTTPException(404, "API connection not found.")
+            if not connection.api_key.get_secret_value():
+                raise HTTPException(422, "This connection does not have an API key.")
+            return await save_connection_change(
+                connections.saved.model_copy(update={"active": connection_id})
+            )
+
+    @app.delete("/api/connections/{connection_id}")
+    async def delete_connection(connection_id: str):
+        async with connection_lock:
+            if connection_id == ENVIRONMENT:
+                raise HTTPException(400, "Change this connection in Zeno’s environment settings.")
+            if not connections.get(connection_id):
+                raise HTTPException(404, "API connection not found.")
+            items = [item for item in connections.saved.connections if item.id != connection_id]
+            active_id = ENVIRONMENT if connections.saved.active == connection_id else connections.saved.active
+            return await save_connection_change(SavedConnections(active=active_id, connections=items))
+
     @app.post("/api/tasks", status_code=201)
     async def start_task(body: TaskRequest):
-        if not settings.api_key:
-            raise HTTPException(503, "Configure the OpenRouter key on the agent server first.")
-        try:
-            return (await app.state.engine.start(body)).public()
-        except ValueError as error:
-            raise HTTPException(409, str(error)) from None
+        async with connection_lock:
+            if not connections.current.api_key.get_secret_value():
+                raise HTTPException(503, "Add an API key from the dashboard’s API Keys panel.")
+            try:
+                return (await app.state.engine.start(body)).public()
+            except ValueError as error:
+                raise HTTPException(409, str(error)) from None
 
     @app.post("/api/tasks/{task_id}/control")
     async def control(task_id: str, body: Control):

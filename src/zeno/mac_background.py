@@ -6,12 +6,13 @@ import asyncio
 import io
 import subprocess
 import sys
+import tempfile
 from dataclasses import dataclass
 from pathlib import Path
 
 from PIL import Image, ImageDraw
 
-from .desktop import BackgroundActionUnavailable, DesktopError, NativeDesktop, decode_frame
+from .desktop import BackgroundActionUnavailable, DesktopError, NativeDesktop, decode_frame, mac_ax_window
 from .schemas import Action, Frame, MacBackgroundAppAction
 
 
@@ -52,10 +53,9 @@ class MacBackgroundDesktop(NativeDesktop):
             import AppKit
             import ApplicationServices as AX
             import Quartz
-            from Foundation import NSMutableData
         except ImportError:
             raise DesktopError("Install the Mac background-control dependencies and restart Zeno.") from None
-        self.AX, self.Quartz, self.AppKit, self.NSMutableData = AX, Quartz, AppKit, NSMutableData
+        self.AX, self.Quartz, self.AppKit = AX, Quartz, AppKit
 
     def _window(self, raw) -> Window | None:
         bounds = raw.get("kCGWindowBounds", {})
@@ -208,26 +208,25 @@ class MacBackgroundDesktop(NativeDesktop):
             if window.id != self.target.id:
                 continue
             self.target = window
-            image = self.Quartz.CGWindowListCreateImage(
-                self.Quartz.CGRectNull,
-                self.Quartz.kCGWindowListOptionIncludingWindow,
-                window.id,
-                self.Quartz.kCGWindowImageBoundsIgnoreFraming,
-            )
-            if image is None:
+            try:
+                with tempfile.TemporaryDirectory(prefix="zeno-window-") as directory:
+                    path = Path(directory) / "window.png"
+                    subprocess.run(
+                        ["/usr/sbin/screencapture", "-x", "-o", "-l", str(window.id), str(path)],
+                        check=True,
+                        timeout=5,
+                        stdout=subprocess.DEVNULL,
+                        stderr=subprocess.DEVNULL,
+                    )
+                    with Image.open(path) as picture:
+                        picture = picture.convert("RGB")
+                        picture.thumbnail((1920, 1920), Image.Resampling.LANCZOS)
+                        output = io.BytesIO()
+                        picture.save(output, "PNG")
+            except (OSError, subprocess.SubprocessError):
                 raise BackgroundActionUnavailable(
                     "The selected application window cannot be captured in the background."
-                )
-            data = self.NSMutableData.data()
-            destination = self.Quartz.CGImageDestinationCreateWithData(data, "public.png", 1, None)
-            self.Quartz.CGImageDestinationAddImage(destination, image, None)
-            if not self.Quartz.CGImageDestinationFinalize(destination):
-                raise DesktopError("Could not encode the selected application window.")
-            with Image.open(io.BytesIO(bytes(data))) as picture:
-                picture = picture.convert("RGB")
-                picture.thumbnail((1920, 1920), Image.Resampling.LANCZOS)
-                output = io.BytesIO()
-                picture.save(output, "PNG")
+                ) from None
             frame = decode_frame(output.getvalue())
             self.capture_size = (frame.width, frame.height)
             return frame
@@ -275,30 +274,8 @@ class MacBackgroundDesktop(NativeDesktop):
             # Electron exposes its web controls to assistive clients through this attribute.
             self._set(application, "AXManualAccessibility", True)
             self.accessibility_pid = self.target.pid
-        matches = []
-        for candidate in self._get(application, "AXWindows") or []:
-            geometry = self._geometry(candidate)
-            if geometry:
-                difference = sum(
-                    abs(a - b)
-                    for a, b in zip(
-                        geometry, (self.target.x, self.target.y, self.target.width, self.target.height)
-                    )
-                )
-                title = self._get(candidate, "AXTitle")
-                title_mismatch = self.target.title != "Untitled" and title != self.target.title
-                if difference <= 100:
-                    matches.append(((title_mismatch, difference), candidate))
-        if not matches:
-            raise BackgroundActionUnavailable(
-                "This app does not expose the selected window through Accessibility."
-            )
-        matches.sort(key=lambda item: item[0])
-        if len(matches) > 1 and matches[0][0] == matches[1][0]:
-            raise BackgroundActionUnavailable(
-                "Multiple accessible windows match this selection. Move or resize the intended window."
-            )
-        return application, matches[0][1]
+        bounds = (self.target.x, self.target.y, self.target.width, self.target.height)
+        return application, mac_ax_window(self.AX, application, bounds, self.target.title)
 
     def _belongs(self, element, window):
         if not element:

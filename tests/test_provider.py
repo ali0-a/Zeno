@@ -61,3 +61,39 @@ async def test_incomplete_model_response_never_becomes_a_computer_action():
             await provider.complete([])
     finally:
         await provider.close()
+
+
+@pytest.mark.parametrize(
+    ("provider_id", "url", "token_limit"),
+    [
+        ("openai", "https://api.openai.com/v1/chat/completions", "max_completion_tokens"),
+        ("anthropic", "https://api.anthropic.com/v1/chat/completions", "max_tokens"),
+        ("gemini", "https://generativelanguage.googleapis.com/v1beta/openai/chat/completions", "max_tokens"),
+    ],
+)
+async def test_provider_presets_keep_vision_and_tools(provider_id, url, token_limit):
+    from zeno.connections import Connection
+    from zeno.provider import ChatCompletions
+
+    image = {"type": "image_url", "image_url": {"url": "data:image/png;base64,fixture"}}
+
+    def respond(request):
+        body = json.loads(request.content)
+        assert request.url == url
+        assert request.headers["authorization"] == "Bearer test-key"
+        assert body["messages"][0]["content"][0] == image
+        assert body[token_limit] == 4000 and body["tools"]
+        assert "provider" not in body and "reasoning" not in body
+        return httpx.Response(
+            200,
+            json={
+                "choices": [{"finish_reason": "stop", "message": {"role": "assistant", "content": "Done"}}]
+            },
+        )
+
+    connection = Connection(id="test", provider=provider_id, model="vision-model", api_key="test-key")
+    provider = ChatCompletions(Settings(), httpx.MockTransport(respond), connection=connection)
+    try:
+        assert (await provider.complete([{"role": "user", "content": [image]}]))["content"] == "Done"
+    finally:
+        await provider.close()

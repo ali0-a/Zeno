@@ -505,6 +505,8 @@ function render() {
   $("chat-title").title = title;
   $("chat-title").classList.toggle("hidden", !title);
   $("memory-indicator").textContent = state.memory_enabled ? "On" : "Off";
+  $("keys-indicator").textContent = state.key_configured ? state.model_connection : "Set up";
+  $("keys-setup").classList.toggle("hidden", state.key_configured);
   $("active-task").classList.toggle("hidden", !busy || sameChat);
   $("active-task").textContent = current?.pending ? "Input needed ↗" : "Task running ↗";
   const status = busy ? (sameChat ? names[current.status] : "Another chat is running") : "";
@@ -512,6 +514,12 @@ function render() {
   const emptyChat = view === "chat" && !selectedChat && !turns.length;
   document.querySelector(".task-panel").classList.toggle("empty-chat", emptyChat);
   $("task-starters").classList.toggle("hidden", !emptyChat);
+  $("home-api-keys").classList.toggle("hidden", !emptyChat);
+  $("home-api-keys-mask").classList.toggle("hidden", !state.key_configured);
+  $("home-api-keys-status").textContent = state.key_configured
+    ? state.model_connection || "API key configured"
+    : "Connect a model to start using Zeno.";
+  $("home-keys-open").textContent = state.key_configured ? "Manage keys" : "Set up a key";
   updateComposer();
   $("chat-stop").classList.toggle("hidden", !busy || !sameChat);
   $("chat-stop").disabled = current?.status === "stopping";
@@ -988,6 +996,143 @@ $("memory-form").addEventListener("submit", async event => {
     $("memory-form").reset();
     renderMemory(await (await api("/api/memory")).json());
   } catch (error) { toast(error.message); }
+});
+
+let modelConnections = null, editingConnection = null, connectionBusy = false;
+
+function showConnectionForm(connection = null) {
+  editingConnection = connection;
+  $("keys-form").reset();
+  $("key-provider").value = connection?.provider || modelConnections.providers[0].id;
+  $("key-name").value = connection?.name || "";
+  $("key-model").value = connection?.model || modelConnections.providers[0].default_model;
+  $("key-url").value = connection?.base_url || "";
+  $("key-url-field").classList.toggle("hidden", $("key-provider").value !== "custom");
+  $("key-url").required = $("key-provider").value === "custom";
+  $("key-value").required = !connection;
+  $("key-value").placeholder = connection ? "Leave blank to keep the saved key" : "Paste your provider API key";
+  $("keys-form-title").textContent = connection ? "Edit connection" : "Add connection";
+  $("keys-feedback").textContent = "";
+  $("keys-form").classList.remove("hidden");
+  $("keys-list").classList.add("hidden");
+  $("keys-add").classList.add("hidden");
+  $("key-provider").focus();
+}
+function hideConnectionForm() {
+  editingConnection = null;
+  $("keys-form").reset();
+  $("keys-form").classList.add("hidden");
+  $("keys-list").classList.remove("hidden");
+  $("keys-add").classList.remove("hidden");
+}
+async function changeConnections(request, message) {
+  if (connectionBusy) return;
+  connectionBusy = true;
+  $("keys-save").disabled = true;
+  $("keys-feedback").textContent = "";
+  try {
+    renderConnections(await request());
+    hideConnectionForm();
+    $("keys-feedback").textContent = message;
+    await refreshState();
+  } catch (error) {
+    $("keys-feedback").textContent = error.message;
+  } finally {
+    $("keys-save").disabled = false;
+    connectionBusy = false;
+  }
+}
+function connectionButton(label, handler, ariaLabel) {
+  const button = node("button", label, "button secondary");
+  button.type = "button";
+  if (ariaLabel) button.setAttribute("aria-label", ariaLabel);
+  button.addEventListener("click", handler);
+  return button;
+}
+function renderConnections(data) {
+  modelConnections = data;
+  $("key-provider").replaceChildren(...data.providers.map(provider => {
+    const option = node("option", provider.name);
+    option.value = provider.id;
+    return option;
+  }));
+  $("keys-list").replaceChildren(...data.connections.map(connection => {
+    const selected = data.active === connection.id && connection.key_configured;
+    const row = node("article", undefined, "keys-item");
+    row.classList.toggle("is-active", selected);
+    const copy = node("div");
+    const provider = data.providers.find(item => item.id === connection.provider);
+    copy.append(node("strong", connection.name), node("p", connection.model));
+    const key = node("p");
+    if (connection.key_configured) {
+      const mask = node("span", "••••••••", "keys-mask");
+      mask.setAttribute("aria-hidden", "true");
+      key.append(mask, " ", node("span", "Key saved", "sr-only"), provider?.name || "");
+    } else {
+      key.textContent = "No key configured";
+    }
+    copy.append(key);
+    const actions = node("div", undefined, "keys-item-actions");
+    if (selected) {
+      actions.append(node("span", "Active", "keys-active"));
+    } else if (connection.key_configured) {
+      actions.append(connectionButton("Use model", () => changeConnections(
+        () => post(`/api/connections/${connection.id}/activate`, {}), "Model selected for new tasks."
+      ), `Use ${connection.name}`));
+    }
+    if (connection.id !== "environment") {
+      actions.append(connectionButton("Edit", () => showConnectionForm(connection), `Edit ${connection.name}`));
+      actions.append(connectionButton("Remove", () => {
+        if (window.confirm(`Remove the saved API key for ${connection.name}?`)) {
+          changeConnections(async () => (await api(`/api/connections/${connection.id}`, {method:"DELETE"})).json(), "Connection removed.");
+        }
+      }, `Remove ${connection.name}`));
+    }
+    row.append(copy, actions);
+    return row;
+  }));
+  $("keys-add").disabled = data.load_failed;
+}
+async function openConnections() {
+  closeMobileSidebar();
+  try {
+    const data = await (await api("/api/connections")).json();
+    renderConnections(data);
+    hideConnectionForm();
+    $("keys-feedback").textContent = data.load_failed ? "Zeno could not read the saved API connections." : "";
+    $("keys-dialog").showModal();
+    if (!data.load_failed && !data.connections.some(item => item.key_configured)) showConnectionForm();
+  } catch (error) { toast(error.message); }
+}
+$("keys-open").addEventListener("click", openConnections);
+$("keys-setup").addEventListener("click", openConnections);
+$("home-keys-open").addEventListener("click", openConnections);
+$("keys-close").addEventListener("click", () => $("keys-dialog").close());
+$("keys-dialog").addEventListener("close", hideConnectionForm);
+$("keys-add").addEventListener("click", () => showConnectionForm());
+$("keys-cancel").addEventListener("click", () => {
+  hideConnectionForm();
+  $("keys-add").focus();
+});
+$("key-provider").addEventListener("change", () => {
+  const provider = modelConnections.providers.find(item => item.id === $("key-provider").value);
+  $("key-model").value = provider.default_model;
+  $("key-url").value = "";
+  $("key-value").value = "";
+  $("key-value").required = !editingConnection || provider.id !== editingConnection.provider;
+  $("key-url-field").classList.toggle("hidden", provider.id !== "custom");
+  $("key-url").required = provider.id === "custom";
+});
+$("keys-form").addEventListener("submit", async event => {
+  event.preventDefault();
+  const id = editingConnection?.id;
+  await changeConnections(() => post(id ? `/api/connections/${id}` : "/api/connections", {
+    provider: $("key-provider").value,
+    name: $("key-name").value,
+    model: $("key-model").value,
+    base_url: $("key-url").value,
+    api_key: $("key-value").value
+  }, id ? "PUT" : "POST"), "Connection saved.");
 });
 
 const viewport = window.visualViewport;

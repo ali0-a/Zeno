@@ -5,6 +5,7 @@ from unittest.mock import AsyncMock, Mock
 
 import pytest
 from helpers import FakeDesktop, ScriptProvider, call, finished
+from PIL import Image
 
 from zeno.config import Settings
 from zeno.desktop import NativeDesktop
@@ -34,6 +35,26 @@ def test_negated_physical_cursor_request_does_not_switch(prompt):
 
 def test_explicit_physical_cursor_request():
     assert explicit_physical_cursor("Use my physical mouse for this task.")
+
+
+async def test_background_screenshot_captures_only_the_selected_window(monkeypatch):
+    desktop = MacBackgroundDesktop()
+    desktop.target = Window(5, 123, "Calculator", "Calculator", 100, 200, 400, 300)
+    monkeypatch.setattr(desktop, "_windows", lambda pid: [desktop.target])
+    paths = []
+
+    def capture(args, **kwargs):
+        assert args[:-1] == ["/usr/sbin/screencapture", "-x", "-o", "-l", "5"]
+        path = Path(args[-1])
+        paths.append(path)
+        Image.new("RGB", (800, 600)).save(path)
+
+    monkeypatch.setattr("zeno.mac_background.subprocess.run", capture)
+
+    frame = await desktop.screenshot()
+
+    assert desktop.capture_size == (frame.width, frame.height) == (800, 600)
+    assert paths and not paths[0].exists()
 
 
 @pytest.mark.parametrize(

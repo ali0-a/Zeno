@@ -447,3 +447,36 @@ input::placeholder, textarea::placeholder { color: var(--muted); }
 @media (prefers-reduced-motion: reduce) {
   #dictate.listening, .computer-drawer { animation: none; }
 }
+
+.keys-dialog { width: min(640px, 94vw); }
+#keys-indicator { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; max-width: 52%; }
+.keys-list { display: grid; gap: 9px; margin: 0 0 14px; }
+.keys-item { display: flex; justify-content: space-between; align-items: center; flex-wrap: wrap; gap: 10px; padding: 12px; border: 1px solid var(--border); border-radius: 10px; }
+.keys-item.is-active { background: var(--accent-soft); }
+.keys-item > div:first-child { min-width: 0; flex: 1 1 180px; overflow-wrap: anywhere; }
+.keys-item strong { font-size: 14px; }
+.keys-item p { margin: 4px 0 0; color: var(--secondary-text); font-size: 12px; }
+.keys-mask { letter-spacing: 2px; }
+.home-api-keys { display: flex; justify-content: space-between; align-items: center; gap: 12px; width: min(100%, var(--composer-width)); margin: 12px auto 0; padding: 12px 14px; border: 1px solid var(--border); border-radius: 14px; background: var(--glass); }
+.home-api-keys-copy { min-width: 0; }
+.home-api-keys h2 { margin: 0 0 3px; font-size: 14px; }
+.home-api-keys p { margin: 0; color: var(--secondary-text); font-size: 12px; overflow-wrap: anywhere; }
+.home-api-keys .keys-mask { margin-right: 3px; }
+.home-api-keys button { flex-shrink: 0; white-space: nowrap; }
+.keys-item-actions, .keys-form-actions { display: flex; flex-wrap: wrap; gap: 6px; align-items: center; }
+.keys-item-actions .button { padding: 5px 9px; font-size: 12px; }
+.keys-active { color: var(--accent-text); font-size: 12px; font-weight: 650; padding: 0 6px; }
+.keys-form { display: grid; gap: 11px; border-top: 1px solid var(--border); padding-top: 14px; }
+.keys-form h3 { font-size: 16px; margin: 0; }
+.keys-fields { display: grid; grid-template-columns: 1fr 1fr; gap: 10px; }
+.keys-form label { display: grid; gap: 5px; color: var(--secondary-text); font-size: 12px; }
+.keys-field { display: grid; gap: 5px; }
+.keys-form input, .keys-form select { min-width: 0; width: 100%; padding: 9px 10px; border: 1px solid var(--border); border-radius: 7px; background: var(--surface); color: var(--text); font: inherit; font-size: 14px; }
+.keys-form input:focus-visible, .keys-form select:focus-visible { outline: 2px solid var(--accent); outline-offset: 1px; }
+.keys-note, .keys-feedback { color: var(--muted); font-size: 12px; margin: 0; line-height: 1.45; }
+.keys-feedback:not(:empty) { margin-top: 12px; }
+.keys-form-actions { justify-content: flex-end; }
+@media (max-width: 440px) {
+  .keys-fields { grid-template-columns: 1fr; }
+  .keys-dialog { padding: 16px; }
+}

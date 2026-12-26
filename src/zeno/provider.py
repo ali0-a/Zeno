@@ -8,6 +8,7 @@ import httpx
 import truststore
 
 from .config import Settings
+from .connections import PROVIDERS, Connection, environment_connection
 from .schemas import (
     Action,
     BackgroundAppAction,
@@ -195,12 +196,23 @@ class ProviderError(RuntimeError):
     pass
 
 
-class OpenRouter:
-    def __init__(self, settings: Settings, transport: httpx.AsyncBaseTransport | None = None):
+class ChatCompletions:
+    def __init__(
+        self,
+        settings: Settings,
+        transport: httpx.AsyncBaseTransport | None = None,
+        *,
+        connection: Connection | None = None,
+    ):
         self.settings = settings
+        self.connection = connection or environment_connection(settings)
+        self.name = PROVIDERS[self.connection.provider][0]
+        headers = {"Authorization": f"Bearer {self.connection.api_key.get_secret_value()}"}
+        if self.connection.provider == "openrouter":
+            headers["X-Title"] = "Zeno"
         self.client = httpx.AsyncClient(
-            base_url="https://openrouter.ai/api/v1/",
-            headers={"Authorization": f"Bearer {settings.api_key}", "X-Title": "Zeno"},
+            base_url=self.connection.destination(),
+            headers=headers,
             verify=truststore.SSLContext(ssl.PROTOCOL_TLS_CLIENT),
             timeout=httpx.Timeout(60, connect=15),
             transport=transport,
@@ -208,14 +220,19 @@ class OpenRouter:
         )
 
     async def complete(self, messages: list[dict]) -> dict:
-        if not self.settings.api_key:
-            raise ProviderError("No OpenRouter key configured. Save OPENROUTER_API_KEY in .env.local.")
+        if not self.connection.api_key.get_secret_value():
+            raise ProviderError("Add an API key from the dashboard’s API Keys panel.")
+        options = {"max_tokens": 4000}
+        if self.connection.provider == "openai":
+            options = {"max_completion_tokens": 4000, "store": False}
+        elif self.connection.provider == "openrouter":
+            options.update(reasoning={"enabled": False}, provider={"require_parameters": True})
         for attempt in range(3):
             try:
                 response = await self.client.post(
                     "chat/completions",
                     json={
-                        "model": self.settings.model,
+                        "model": self.connection.model,
                         "messages": messages,
                         "tools": COMMON_TOOLS
                         + ([BROWSER_TOOL] if self.settings.backend == "browser" else [])
@@ -245,14 +262,12 @@ class OpenRouter:
                             else []
                         ),
                         "tool_choice": "auto",
-                        "max_tokens": 4000,
-                        "reasoning": {"enabled": False},
-                        "provider": {"require_parameters": True},
+                        **options,
                     },
                 )
             except httpx.HTTPError:
                 if attempt == 2:
-                    raise ProviderError("OpenRouter connection failed after retrying.") from None
+                    raise ProviderError(f"{self.name} connection failed after retrying.") from None
                 await asyncio.sleep(1 << attempt)
                 continue
             if response.status_code not in {429, 502, 503, 504} or attempt == 2:
@@ -263,14 +278,14 @@ class OpenRouter:
             except ValueError:
                 delay = float(1 << attempt)
             await asyncio.sleep(delay)
-        if response.is_error:
+        if not response.is_success:
             hints = {
-                401: "Check your OpenRouter key.",
-                402: "Check your OpenRouter credits.",
+                401: "Check the API key for the active connection.",
+                402: "Check your provider balance.",
                 429: "Rate limited; wait before starting a new task.",
             }
             raise ProviderError(
-                f"OpenRouter HTTP {response.status_code}. "
+                f"{self.name} HTTP {response.status_code}. "
                 + hints.get(response.status_code, "Check model access and provider status.")
             )
         try:
@@ -284,10 +299,12 @@ class OpenRouter:
             return message
         except (ValueError, KeyError, IndexError, TypeError):
             raise ProviderError(
-                "OpenRouter returned an invalid response. No new action was executed."
+                f"{self.name} returned an invalid response. No new action was executed."
             ) from None
 
     async def check_key(self) -> int:
+        if self.connection.provider != "openrouter":
+            return 0
         try:
             return (await self.client.get("key")).status_code
         except httpx.HTTPError:
@@ -295,3 +312,7 @@ class OpenRouter:
 
     async def close(self) -> None:
         await self.client.aclose()
+
+
+# The standalone verification scripts still use the default OpenRouter connection.
+OpenRouter = ChatCompletions

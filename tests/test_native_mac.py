@@ -108,6 +108,57 @@ def test_desktop_change_detection_rejects_unrelated_screen():
     assert not NativeDesktop.same_screen(frame("white"), frame("black"))
 
 
+async def test_mac_handoff_waits_for_the_selected_window(monkeypatch):
+    raises = []
+    selected = object()
+    bundle = SimpleNamespace(path=lambda: "/System/Applications/TextEdit.app")
+    running_app = SimpleNamespace(bundleURL=lambda: bundle)
+    monkeypatch.setattr("zeno.desktop.sys.platform", "darwin")
+    monkeypatch.setitem(
+        sys.modules,
+        "AppKit",
+        SimpleNamespace(
+            NSRunningApplication=SimpleNamespace(
+                runningApplicationWithProcessIdentifier_=lambda pid: running_app
+            )
+        ),
+    )
+    monkeypatch.setitem(
+        sys.modules,
+        "Quartz",
+        SimpleNamespace(
+            kCGWindowListOptionIncludingWindow=8,
+            CGWindowListCopyWindowInfo=lambda option, window_id: [
+                {
+                    "kCGWindowNumber": window_id,
+                    "kCGWindowOwnerPID": 123,
+                    "kCGWindowBounds": {"X": 0, "Y": 0, "Width": 600, "Height": 400},
+                }
+            ],
+        ),
+    )
+    monkeypatch.setitem(
+        sys.modules,
+        "ApplicationServices",
+        SimpleNamespace(
+            AXUIElementCreateApplication=lambda pid: object(),
+            AXUIElementSetMessagingTimeout=lambda app, timeout: None,
+            AXUIElementSetAttributeValue=lambda *args: None,
+            AXUIElementPerformAction=lambda window, action: raises.append((window, action)),
+        ),
+    )
+    monkeypatch.setattr("zeno.desktop.mac_ax_window", lambda *args: selected)
+    monkeypatch.setattr("zeno.desktop.subprocess.run", lambda *args, **kwargs: None)
+    desktop = NativeDesktop()
+    foreground = iter([(123, 6), (123, 5)])
+    monkeypatch.setattr(desktop, "foreground_window", lambda: next(foreground))
+
+    await desktop.focus_window(123, 5)
+
+    assert raises == [(selected, "AXRaise")]
+    assert next(foreground, None) is None
+
+
 def test_mac_click_accepts_animation_away_from_the_target():
     def frame(color, target, window=(123, 5)):
         image = Image.new("RGB", (240, 160), color)

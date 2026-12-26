@@ -27,6 +27,34 @@ class BackgroundActionUnavailable(DesktopError):
     """The selected window cannot handle this action in the background."""
 
 
+def mac_ax_window(ax, application, bounds, title):
+    matches = []
+    for window in ax.AXUIElementCopyAttributeValue(application, "AXWindows", None)[1] or []:
+        position = ax.AXUIElementCopyAttributeValue(window, "AXPosition", None)[1]
+        size = ax.AXUIElementCopyAttributeValue(window, "AXSize", None)[1]
+        if position is None or size is None:
+            continue
+        point_ok, point = ax.AXValueGetValue(position, ax.kAXValueCGPointType, None)
+        size_ok, dimensions = ax.AXValueGetValue(size, ax.kAXValueCGSizeType, None)
+        if not (point_ok and size_ok):
+            continue
+        geometry = (point.x, point.y, dimensions.width, dimensions.height)
+        distance = sum(abs(a - b) for a, b in zip(geometry, bounds))
+        if distance <= 100:
+            name = ax.AXUIElementCopyAttributeValue(window, "AXTitle", None)[1]
+            matches.append(((bool(title and title != "Untitled" and name != title), distance), window))
+    if not matches:
+        raise BackgroundActionUnavailable(
+            "This app does not expose the selected window through Accessibility."
+        )
+    matches.sort(key=lambda item: item[0])
+    if len(matches) > 1 and matches[0][0] == matches[1][0]:
+        raise BackgroundActionUnavailable(
+            "Multiple accessible windows match this selection. Move or resize the intended window."
+        )
+    return matches[0][1]
+
+
 def decode_frame(png: bytes) -> Frame:
     if len(png) > 12 * 1024 * 1024:
         raise DesktopError("Screenshot exceeds the 12 MB limit.")
@@ -468,15 +496,20 @@ class NativeDesktop(Desktop):
     @staticmethod
     def foreground_window() -> tuple[int, int] | None:
         if sys.platform == "darwin":
+            import AppKit
             import Quartz
 
+            app = AppKit.NSWorkspace.sharedWorkspace().frontmostApplication()
+            if app is None:
+                return None
+            pid = int(app.processIdentifier())
             visible = Quartz.CGWindowListCopyWindowInfo(
                 Quartz.kCGWindowListOptionOnScreenOnly | Quartz.kCGWindowListExcludeDesktopElements,
                 Quartz.kCGNullWindowID,
             )
             for window in visible or []:
-                if window.get("kCGWindowLayer") == 0:
-                    return int(window["kCGWindowOwnerPID"]), int(window["kCGWindowNumber"])
+                if window.get("kCGWindowLayer") == 0 and window.get("kCGWindowOwnerPID") == pid:
+                    return pid, int(window["kCGWindowNumber"])
         elif sys.platform == "win32":
             import win32gui
             import win32process
@@ -497,20 +530,37 @@ class NativeDesktop(Desktop):
         def activate():
             if sys.platform == "darwin":
                 import AppKit
+                import ApplicationServices as AX
                 import Quartz
 
                 visible = Quartz.CGWindowListCopyWindowInfo(
                     Quartz.kCGWindowListOptionIncludingWindow, window_id
                 )
-                if not any(
-                    window.get("kCGWindowNumber") == window_id and window.get("kCGWindowOwnerPID") == pid
-                    for window in visible or []
-                ):
+                selected = next(
+                    (
+                        window
+                        for window in visible or []
+                        if window.get("kCGWindowNumber") == window_id
+                        and window.get("kCGWindowOwnerPID") == pid
+                    ),
+                    None,
+                )
+                if selected is None:
                     raise DesktopError("The selected app window has closed.")
-                application = AppKit.NSRunningApplication.runningApplicationWithProcessIdentifier_(pid)
-                url = application.bundleURL() if application else None
+                running_app = AppKit.NSRunningApplication.runningApplicationWithProcessIdentifier_(pid)
+                url = running_app.bundleURL() if running_app else None
                 if not url or not url.path():
                     raise DesktopError("macOS could not identify the selected application bundle.")
+                application = AX.AXUIElementCreateApplication(pid)
+                AX.AXUIElementSetMessagingTimeout(application, 1.5)
+                bounds = selected["kCGWindowBounds"]
+                window = mac_ax_window(
+                    AX,
+                    application,
+                    tuple(bounds[key] for key in ("X", "Y", "Width", "Height")),
+                    selected.get("kCGWindowName"),
+                )
+                AX.AXUIElementSetAttributeValue(window, "AXMinimized", False)
                 subprocess.run(
                     ["/usr/bin/open", "-a", str(url.path())],
                     check=True,
@@ -518,6 +568,8 @@ class NativeDesktop(Desktop):
                     stdout=subprocess.DEVNULL,
                     stderr=subprocess.DEVNULL,
                 )
+                AX.AXUIElementSetAttributeValue(application, "AXFrontmost", True)
+                AX.AXUIElementPerformAction(window, "AXRaise")
             elif sys.platform == "win32":
                 import win32gui
                 import win32process
@@ -539,12 +591,13 @@ class NativeDesktop(Desktop):
             await asyncio.to_thread(activate)
         except (OSError, subprocess.SubprocessError):
             raise DesktopError("The operating system could not bring the selected app forward.") from None
-        for _ in range(20):
+        deadline = asyncio.get_running_loop().time() + 8
+        while asyncio.get_running_loop().time() < deadline:
             current = await asyncio.to_thread(self.foreground_window)
-            if current and current[0] == pid:
+            if current == (pid, window_id):
                 return
             await asyncio.sleep(0.15)
-        raise DesktopError("The selected app did not come to the foreground.")
+        raise DesktopError("The selected window did not come to the foreground.")
 
     def input_position(self, x: int, y: int) -> tuple[int, int]:
         if sys.platform != "win32" or not hasattr(self, "_windows_screen"):

@@ -458,7 +458,7 @@ class Engine:
             and not forbids_physical_cursor(job.prompt)
         )
 
-    async def continue_in_foreground(self, job: Job, target) -> None:
+    async def continue_in_foreground(self, job: Job, target) -> str | None:
         await self.checkpoint(job)
         async with self.control_lock:
             if job.stop.is_set():
@@ -469,10 +469,18 @@ class Engine:
                 raise DesktopError(
                     "The background target changed before Zeno could continue in the foreground."
                 )
+            background_backend = self.settings.backend
             self.desktop = await self.desktop_selector("native")
+            try:
+                await self.desktop.focus_window(target.pid, target.id)
+            except DesktopError as error:
+                self.desktop = await self.desktop_selector(background_backend)
+                message = f"Could not focus {target.app}: {error} Still using background control."
+                self.event(job, "routing", message)
+                return message
             self.task_backend_override = True
-            await self.desktop.focus_window(target.pid, target.id)
             self.event(job, "routing", f"Continuing in {target.app} using foreground input.")
+            return None
 
     async def infer(self, job: Job, messages: list[dict]) -> dict:
         call = asyncio.create_task(self.provider.complete(messages))
@@ -563,6 +571,7 @@ class Engine:
         page_reads = []
         unchanged_background_click = None
         foreground_pid = None
+        foreground_window_id = None
         try:
             messages.extend(self.attached_messages(job))
             names = []
@@ -658,14 +667,26 @@ class Engine:
                         ):
                             raise
                         target = self.desktop.target
-                        await self.continue_in_foreground(job, target)
-                        foreground_pid = target.pid
+                        handoff_error = await self.continue_in_foreground(job, target)
+                        if handoff_error:
+                            messages.append(
+                                {"role": "user", "content": "Desktop routing result: " + handoff_error}
+                            )
+                        else:
+                            foreground_pid = target.pid
+                            foreground_window_id = target.id
                         observed_frame = await self.desktop.screenshot()
                     if foreground_pid is not None and (
                         observed_frame.foreground_window is None
                         or observed_frame.foreground_window[0] != foreground_pid
+                        or (
+                            foreground_window_id is not None
+                            and observed_frame.foreground_window[1] != foreground_window_id
+                        )
                     ):
-                        raise DesktopError("The requested app lost foreground focus. Zeno stopped the task.")
+                        raise DesktopError(
+                            "The requested app or window lost foreground focus. Zeno stopped the task."
+                        )
                     messages.append(self.observation(observed_frame))
                 self.event(job, "thinking", "Inspecting the screen and choosing the next step.")
                 message = await self.infer(job, messages)
@@ -789,12 +810,16 @@ class Engine:
                                         blocked_target = self.desktop.target
                                     self.event(job, "observing", result)
                     if blocked_target and self.can_use_foreground(job):
-                        await self.continue_in_foreground(job, blocked_target)
-                        foreground_pid = blocked_target.pid
-                        result += (
-                            " Foreground control is active. Inspect the new screenshot, verify whether "
-                            "the earlier action took effect, and continue using the new coordinates."
-                        )
+                        handoff_error = await self.continue_in_foreground(job, blocked_target)
+                        if handoff_error:
+                            result += " " + handoff_error
+                        else:
+                            foreground_pid = blocked_target.pid
+                            foreground_window_id = blocked_target.id
+                            result += (
+                                " Foreground control is active. Inspect the new screenshot, verify whether "
+                                "the earlier action took effect, and continue using the new coordinates."
+                            )
                 elif name == "browser":
                     if not isinstance(self.desktop, BrowserDesktop):
                         result = "Browser tools are unavailable on this desktop. Use computer input."
@@ -912,6 +937,7 @@ class Engine:
                                     )
                                     if app_result.get("opened"):
                                         foreground_pid = app_result.get("pid")
+                                        foreground_window_id = None
                                     result = json.dumps(app_result, ensure_ascii=False)
                 elif name == "recall_tasks":
                     lookup = RecallRequest.model_validate(arguments)

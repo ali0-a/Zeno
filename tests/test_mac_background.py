@@ -54,6 +54,7 @@ async def test_background_screenshot_captures_only_the_selected_window(monkeypat
     frame = await desktop.screenshot()
 
     assert desktop.capture_size == (frame.width, frame.height) == (800, 600)
+    assert frame.foreground_window == (123, 5)
     assert paths and not paths[0].exists()
 
 

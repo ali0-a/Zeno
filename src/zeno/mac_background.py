@@ -222,14 +222,13 @@ class MacBackgroundDesktop(NativeDesktop):
                         picture = picture.convert("RGB")
                         picture.thumbnail((1920, 1920), Image.Resampling.LANCZOS)
                         output = io.BytesIO()
-                        picture.save(output, "PNG")
+                        picture.save(output, "PNG", compress_level=1)
             except (OSError, subprocess.SubprocessError):
                 raise BackgroundActionUnavailable(
                     "The selected application window cannot be captured in the background."
                 ) from None
-            frame = decode_frame(output.getvalue())
-            self.capture_size = (frame.width, frame.height)
-            return frame
+            self.capture_size = picture.size
+            return Frame(output.getvalue(), *self.capture_size, foreground_window=(window.pid, window.id))
         self.reset_target()
         return self._placeholder(
             "The selected window has closed or is no longer available. List windows to continue."

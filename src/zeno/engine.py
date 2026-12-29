@@ -744,7 +744,13 @@ class Engine:
                         if isinstance(self.desktop, NativeDesktop) or self.settings.backend == "native"
                         else self.settings.backend
                     )
-                    frame = await self.desktop.screenshot()
+                    # The Mac background controller captures again to check for changes
+                    # before input and to refresh the target geometry during execution.
+                    frame = (
+                        observed_frame
+                        if isinstance(self.desktop, MacBackgroundDesktop) and observed_frame is not None
+                        else await self.desktop.screenshot()
+                    )
                     action.check_bounds(frame.width, frame.height)
                     approved = True
                     if action.mutates and job.mode == "review" and not needs_observation:

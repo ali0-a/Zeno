@@ -697,12 +697,16 @@ class NativeDesktop(Desktop):
                 return {"error": "macOS could not open that application."}
             except self.gui.FailSafeException:
                 raise DesktopError("Emergency stop: mouse moved to a screen corner.") from None
-            await asyncio.sleep(1.0)
+            pid = None
             for _ in range(16):
-                pid = await asyncio.to_thread(self._running_bundle_pid, match)
-                if pid is not None:
+                if pid is None:
+                    pid = await asyncio.to_thread(self._running_bundle_pid, match)
+                foreground = await asyncio.to_thread(self.foreground_window)
+                if pid is not None and foreground is not None and foreground[0] == pid:
                     return {"opened": match.stem, "pid": pid}
                 await asyncio.sleep(0.25)
+            if pid is not None:
+                return {"error": "The app opened, but macOS did not bring its window to the foreground."}
             return {"error": "macOS did not report an active process for that application after launch."}
 
     async def windows_app(self, app: str | None = None) -> dict:

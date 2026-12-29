@@ -64,6 +64,9 @@ Ask the user before opening an app if they require continuous foreground focus a
 On Windows, some apps can bring their own window forward when an accessibility control is invoked.
 After selecting an editable control, background typing can work without a visible active caret.
 Verify the content in the next window screenshot, not by whether the window has foreground focus.
+For an authorized message in Mac background mode, verify the recipient and exact draft, then click
+the visible Send button instead of pressing Enter. After sending, verify the outgoing message before
+considering any retry.
 In autonomous mode, Zeno can switch the current task's app to foreground control if needed.
 After a switch, inspect the new screenshot and verify the previous action before retrying it.
 Respect instructions to keep the user's mouse free. If the OS blocks input, say what needs attention.

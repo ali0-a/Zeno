@@ -91,11 +91,14 @@ async def test_mac_app_launch_only_resolves_installed_application_names(monkeypa
     monkeypatch.setattr("zeno.desktop.subprocess.run", lambda args, **kwargs: calls.append(args))
     pids = iter([None, 123])
     monkeypatch.setattr(desktop, "_running_bundle_pid", lambda path: next(pids))
+    foreground = iter([None, (321, 7), (123, 5)])
+    monkeypatch.setattr(desktop, "foreground_window", lambda: next(foreground))
     assert (await desktop.mac_app())["applications"] == ["Calculator"]
     assert "error" in await desktop.mac_app("--args")
     assert not calls
     assert await desktop.mac_app("Calculator") == {"opened": "Calculator", "pid": 123}
     assert calls == [["/usr/bin/open", "-a", "/System/Applications/Calculator.app"]]
+    assert next(foreground, None) is None
 
 
 def test_desktop_change_detection_rejects_unrelated_screen():

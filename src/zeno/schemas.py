@@ -229,7 +229,8 @@ class BackgroundAppAction(BaseModel):
         return self
 
 
-MacBackgroundAppAction = BackgroundAppAction
+class MacBackgroundAppAction(BackgroundAppAction):
+    action: Literal["list", "open", "windows", "select", "read_text"]
 
 
 class PersonalComputerRequest(BaseModel):

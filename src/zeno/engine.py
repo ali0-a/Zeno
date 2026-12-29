@@ -36,6 +36,7 @@ from .schemas import (
     BrowseAction,
     DesktopAppAction,
     Frame,
+    MacBackgroundAppAction,
     PersonalComputerRequest,
     PlanUpdate,
     RecallRequest,
@@ -896,11 +897,12 @@ class Engine:
                         background = isinstance(
                             self.desktop, (MacBackgroundDesktop, WindowsBackgroundDesktop)
                         )
-                        app_action = (
-                            BackgroundAppAction.model_validate(arguments)
-                            if background
-                            else DesktopAppAction.model_validate(arguments)
-                        )
+                        if isinstance(self.desktop, MacBackgroundDesktop):
+                            app_action = MacBackgroundAppAction.model_validate(arguments)
+                        elif background:
+                            app_action = BackgroundAppAction.model_validate(arguments)
+                        else:
+                            app_action = DesktopAppAction.model_validate(arguments)
                         approved = True
                         if app_action.action == "open" and job.mode == "review":
                             approved = (
@@ -926,7 +928,14 @@ class Engine:
                                     "action",
                                     f"{self.desktop.name}: "
                                     + app_action.action
-                                    + (f" {app_action.app}" if app_action.app else " applications"),
+                                    + (
+                                        f" {app_action.app}"
+                                        if app_action.app
+                                        else {
+                                            "select": f" window {app_action.window_id}",
+                                            "read_text": " from the selected TextEdit document",
+                                        }.get(app_action.action, " applications")
+                                    ),
                                 )
                                 if background:
                                     result = json.dumps(

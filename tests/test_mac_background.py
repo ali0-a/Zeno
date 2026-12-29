@@ -127,6 +127,56 @@ def test_background_typing_uses_selected_accessible_control(monkeypatch):
     assert not hasattr(desktop, "gui")
 
 
+async def test_exact_textedit_read_preserves_digits_and_line_breaks(monkeypatch):
+    desktop = MacBackgroundDesktop()
+    desktop.target = Window(5, 123, "TextEdit", "Ledger", 0, 0, 640, 480)
+    monkeypatch.setattr(desktop, "_ax_window", lambda: ("application", "window"))
+    monkeypatch.setattr(desktop, "_document_editor", lambda window: "editor")
+    expected = "Item,Units,Price\nKiwis,23,4\n"
+    monkeypatch.setattr(desktop, "_get", lambda element, attribute: expected)
+
+    result = await desktop.background_app(MacBackgroundAppAction(action="read_text"))
+
+    assert result == {"window": desktop.target.public(), "text": expected, "truncated": False}
+
+
+async def test_selecting_textedit_returns_exact_text_with_the_window(monkeypatch):
+    desktop = MacBackgroundDesktop()
+    window = Window(5, 123, "TextEdit", "Ledger", 0, 0, 640, 480)
+    desktop.app_pid = window.pid
+    monkeypatch.setattr(desktop, "_window_list", AsyncMock(return_value=[window]))
+    monkeypatch.setattr(
+        desktop, "_read_document", lambda: {"window": desktop.target.public(), "text": "23,4,5"}
+    )
+
+    result = await desktop.background_app(MacBackgroundAppAction(action="select", window_id=window.id))
+
+    assert result["selected"] == window.public()
+    assert result["document"]["text"] == "23,4,5"
+
+
+@pytest.mark.parametrize("old_value", ["", "Existing document"])
+def test_unfocused_typing_only_fills_an_empty_textedit_document(monkeypatch, old_value):
+    desktop = MacBackgroundDesktop()
+    monkeypatch.setattr(desktop, "_ax_window", lambda: ("application", "window"))
+    monkeypatch.setattr(
+        desktop, "_focused", Mock(side_effect=BackgroundActionUnavailable("Click an editor first."))
+    )
+    monkeypatch.setattr(desktop, "_document_editor", lambda window: "editor")
+    monkeypatch.setattr(desktop, "_get", lambda element, attribute: old_value)
+    monkeypatch.setattr(desktop, "_settable", lambda element, attribute: True)
+    monkeypatch.setattr(desktop, "_set", Mock(return_value=True))
+    action = Action(action="type", text="Test output")
+
+    if old_value:
+        with pytest.raises(BackgroundActionUnavailable, match="Click an editor"):
+            desktop._perform(action)
+        desktop._set.assert_not_called()
+    else:
+        desktop._perform(action)
+        desktop._set.assert_called_once_with("editor", "AXValue", "Test output")
+
+
 async def test_background_open_waits_for_an_installed_app_window(monkeypatch, tmp_path):
     desktop = MacBackgroundDesktop()
     bundle = tmp_path / "Claude.app"

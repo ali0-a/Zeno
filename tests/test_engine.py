@@ -220,7 +220,7 @@ async def test_default_task_waits_for_the_specific_request(tmp_path, kind, quest
     assert not subject.runner.done()
     subject.decide(job, answer)
     await subject.runner
-    assert job.replies == [{"question": question, "answer": answer}]
+    assert job.replies == [{"question": question, "answer": answer, "kind": kind}]
     assert job.status == "completed"
 
 

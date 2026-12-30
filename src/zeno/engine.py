@@ -3,6 +3,7 @@ from __future__ import annotations
 import asyncio
 import json
 import os
+import re
 import shutil
 import subprocess
 import sys
@@ -48,6 +49,10 @@ from .trash import RETENTION_SECONDS, ChatTrash
 from .windows_background import WindowsBackgroundDesktop
 
 ACTIVE = {"running", "paused", "awaiting_approval", "stopping"}
+INTERRUPTED = {"stopped", "failed", "limit_reached"}
+CONTINUE_REQUEST = re.compile(
+    r"^(?:please\s+)?(?:continue\b|resume\b|pick up where (?:we|you) left off\b)", re.I
+)
 
 
 class Halt(Exception):
@@ -82,6 +87,7 @@ class Job:
     replies: list[dict] = field(default_factory=list)
     used_computer: bool = False
     environment: str = "chat"
+    continued_from: str | None = None
 
     def __post_init__(self) -> None:
         if not self.chat_id:
@@ -170,6 +176,7 @@ class Engine:
                             "used_computer", any(e.get("kind") == "action" for e in record.get("events", []))
                         ),
                         environment=record.get("environment", "chat"),
+                        continued_from=record.get("continued_from"),
                     )
                     self.jobs[job.id] = job
                 except (ValueError, KeyError, TypeError):
@@ -182,6 +189,7 @@ class Engine:
     def persist(self, job: Job) -> None:
         record = job.public()
         record["pending"] = None
+        record["continued_from"] = job.continued_from
         fd = os.open(self.journal, os.O_WRONLY | os.O_CREAT | os.O_APPEND, 0o600)
         with os.fdopen(fd, "a", encoding="utf-8") as file:
             file.write(json.dumps(record, ensure_ascii=False) + "\n")
@@ -297,8 +305,29 @@ class Engine:
     def user_texts(job: Job) -> list[str]:
         return [job.prompt, *[reply["answer"] for reply in job.replies]]
 
+    def continuation_history(self, job: Job) -> list[Job]:
+        history = []
+        seen = {job.id}
+        previous_id = job.continued_from
+        while previous_id and previous_id not in seen:
+            previous = self.jobs.get(previous_id)
+            if previous is None or previous.chat_id != job.chat_id:
+                break
+            history.append(previous)
+            seen.add(previous_id)
+            previous_id = previous.continued_from
+        return history
+
+    def routing_prompt(self, job: Job) -> str:
+        history = self.continuation_history(job)
+        return history[-1].prompt if history else job.prompt
+
     def forbids_physical_input(self, job: Job) -> bool:
-        return any(forbids_physical_cursor(text) for text in self.user_texts(job))
+        return any(
+            forbids_physical_cursor(text)
+            for item in (job, *self.continuation_history(job))
+            for text in self.user_texts(item)
+        )
 
     def conversation_context(self, job: Job) -> dict:
         previous = [item for item in self.chat_jobs(job.chat_id) if item.id != job.id]
@@ -313,6 +342,23 @@ class Engine:
             for item in previous[-12:]
         ]
         context = {"same_chat": turns}
+        history = self.continuation_history(job)
+        if history:
+            previous = history[0]
+            context["continuation"] = {
+                "original_request": history[-1].prompt,
+                "previous_status": previous.status,
+                "previous_environment": previous.environment,
+                "plan": job.plan,
+                "recent_activity": [
+                    {"kind": event["kind"], "message": event["message"][:500]}
+                    for item in reversed(history)
+                    for event in item.events
+                    if event["kind"]
+                    in {"action", "acknowledged", "approval", "observing", "artifact", "error"}
+                ][-12:],
+                "answered_questions": [reply for item in reversed(history) for reply in item.replies][-24:],
+            }
         if self.memory.enabled:
             context["preferences"] = self.memory.public()["preferences"]
             context["related_past_tasks"] = relevant_tasks(self.visible_jobs(), job.prompt, job.chat_id)
@@ -340,6 +386,16 @@ class Engine:
             if request.chat_id and not self.chat_jobs(request.chat_id):
                 raise ValueError("This conversation does not exist.")
             job = Job(prompt=request.prompt, mode=request.mode, chat_id=request.chat_id or "")
+            if request.chat_id and CONTINUE_REQUEST.match(request.prompt):
+                previous = self.chat_jobs(request.chat_id)[-1]
+                if previous.status in INTERRUPTED:
+                    job.continued_from = previous.id
+                    job.plan = previous.plan
+                    if previous.mode == "review":
+                        job.mode = "review"
+                    self.event(
+                        job, "continuing", "Continuing the previous task with its progress and answers."
+                    )
             job.attachments = await asyncio.to_thread(
                 save_attachments, self.attachment_dir(job), request.attachments
             )
@@ -370,6 +426,15 @@ class Engine:
         self, job: Job, prompt: str, action: Action | BrowseAction | None = None, kind: str = "approval"
     ) -> str:
         await self.checkpoint(job)
+        if kind == "question" and action is None:
+            question = " ".join(prompt.casefold().strip(" ?.").split())
+            for previous in self.continuation_history(job):
+                for reply in reversed(previous.replies):
+                    if reply.get("kind") == "question" and (
+                        " ".join(reply["question"].casefold().strip(" ?.").split()) == question
+                    ):
+                        self.event(job, "observing", "Used an answer already given in this chat.")
+                        return reply["answer"]
         if kind == "action" and job.mode == "autonomous":
             return "approve"
         job.answer = ""
@@ -392,7 +457,7 @@ class Engine:
         if job.answer and (
             (action is None and kind in {"approval", "question"}) or forbids_physical_cursor(job.answer)
         ):
-            job.replies.append({"question": prompt, "answer": job.answer})
+            job.replies.append({"question": prompt, "answer": job.answer, "kind": kind})
             self.persist(job)
         return job.answer
 
@@ -410,12 +475,17 @@ class Engine:
                 "Cannot switch to a personal computer after an observation. Start a separate task if needed."
             )
         quote = " ".join(request.evidence.casefold().split())
-        if not any(quote in " ".join(text.casefold().split()) for text in self.user_texts(job)):
+        if not any(
+            quote in " ".join(text.casefold().split())
+            for item in (job, *self.continuation_history(job))
+            for text in self.user_texts(item)
+        ):
             return "Personal computer selection requires evidence from the current user's own words."
-        if not installed_app and explicit_web_intent(job.prompt, prefer_dedicated=self.prefer_dedicated):
+        routing_prompt = self.routing_prompt(job)
+        if not installed_app and explicit_web_intent(routing_prompt, prefer_dedicated=self.prefer_dedicated):
             return "This is a general web task. Use your assigned independent computer."
         if self.prefer_dedicated and not (
-            installed_app or explicit_personal_intent(job.prompt, prefer_dedicated=True)
+            installed_app or explicit_personal_intent(routing_prompt, prefer_dedicated=True)
         ):
             return "Use your dedicated virtual desktop unless the user requests their device or local files."
         self.event(job, "routing", "Connecting to your personal computer.")
@@ -427,7 +497,7 @@ class Engine:
                 try:
                     use_background = sys.platform in {"darwin", "win32"} and (
                         self.forbids_physical_input(job)
-                        or (self.settings.prefer_background and not explicit_physical_cursor(job.prompt))
+                        or (self.settings.prefer_background and not explicit_physical_cursor(routing_prompt))
                     )
                     background_backend = (
                         "mac_background" if sys.platform == "darwin" else "windows_background"
@@ -579,8 +649,11 @@ class Engine:
         foreground_window_id = None
         try:
             messages.extend(self.attached_messages(job))
+            routing_prompt = self.routing_prompt(job)
             names = []
-            if app_instruction(job.prompt) and (self.auto_route or isinstance(self.desktop, NativeDesktop)):
+            if app_instruction(routing_prompt) and (
+                self.auto_route or isinstance(self.desktop, NativeDesktop)
+            ):
                 if sys.platform == "darwin":
                     apps = await asyncio.to_thread(NativeDesktop.installed_mac_apps)
                     names = [path.stem for path in apps.values()]
@@ -590,14 +663,14 @@ class Engine:
                         names = [name for name, _ in apps.values()]
                     except (OSError, ValueError, subprocess.SubprocessError):
                         pass  # Explicit personal-desktop tasks can still use the Start menu.
-            app = installed_app_request(job.prompt, names, self.prefer_dedicated) if names else None
-            personal = app or explicit_personal_intent(job.prompt, prefer_dedicated=self.prefer_dedicated)
+            app = installed_app_request(routing_prompt, names, self.prefer_dedicated) if names else None
+            personal = app or explicit_personal_intent(routing_prompt, prefer_dedicated=self.prefer_dedicated)
             if personal and self.auto_route:
                 outcome = await self.use_personal_computer(
                     job,
                     PersonalComputerRequest(
                         reason="The user's task explicitly requires their personal computer.",
-                        evidence=job.prompt[:1000],
+                        evidence=routing_prompt[:1000],
                     ),
                     installed_app=bool(app),
                 )
@@ -824,6 +897,10 @@ class Engine:
                                                 )
                                             unchanged_background_click = click if unchanged else None
                                     result = "Action acknowledged. Inspect the fresh screenshot."
+                                    if action.mutates:
+                                        self.event(
+                                            job, "acknowledged", f"Controller acknowledged {action.action}."
+                                        )
                                 except BackgroundActionUnavailable as error:
                                     result = str(error) + " No physical mouse input was sent."
                                     if self.desktop.background and action.mutates:

@@ -2,7 +2,7 @@ import json
 
 import pytest
 from fastapi.testclient import TestClient
-from helpers import FakeDesktop, ScriptProvider, call, finished
+from helpers import FakeDesktop, ScriptProvider, call, finished, until
 
 from zeno.app import create_app
 from zeno.config import Settings
@@ -57,6 +57,56 @@ async def test_memory_disabled_still_keeps_same_chat(tmp_path):
     context = engine.conversation_context(second)
     assert context["same_chat"][0]["request"] == "Start conversation"
     assert "preferences" not in context and "related_past_tasks" not in context
+
+
+async def test_continue_after_restart_reuses_answer_and_restores_mac_routing(tmp_path, monkeypatch):
+    monkeypatch.setattr("zeno.engine.sys.platform", "darwin")
+    settings = Settings(data_dir=tmp_path, allow_native=True, prefer_background=False)
+    browser, mac = FakeDesktop(), FakeDesktop()
+    selected = []
+
+    async def select(backend):
+        selected.append(backend)
+        settings.backend = backend
+        return browser if backend == "browser" else mac
+
+    first_provider = ScriptProvider(
+        call({"kind": "question", "question": "Which fruit should the report use?"}, "ask_user"),
+        call(
+            {"next_steps": ["Write the memo"], "completed": ["Drafted report"], "notes": "Use Kiwi."},
+            "update_plan",
+        ),
+        call({"kind": "question", "question": "Ready for the memo?"}, "ask_user"),
+    )
+    engine = Engine(settings, browser, first_provider, desktop_selector=select)
+    first = await engine.start(TaskRequest(prompt="Draft a report on my Mac. Do not use my mouse."))
+    await until(lambda: first.status == "awaiting_approval")
+    engine.decide(first, "Kiwi")
+    await until(lambda: first.pending and first.pending["question"] == "Ready for the memo?")
+    engine.stop(first)
+    await engine.runner
+    assert first.status == "stopped"
+
+    settings.backend = "browser"
+    provider = ScriptProvider(
+        call({"kind": "question", "question": "WHICH FRUIT SHOULD THE REPORT USE"}, "ask_user"),
+        call({"kind": "approval", "question": "Send the memo?"}, "ask_user"),
+        finished("Memo finished"),
+    )
+    restored = Engine(settings, browser, provider, desktop_selector=select)
+    resumed = await restored.start(TaskRequest(prompt="Continue", chat_id=first.chat_id))
+    await until(lambda: resumed.status == "awaiting_approval")
+
+    assert resumed.pending["question"] == "Send the memo?"
+    assert resumed.continued_from == first.id
+    assert resumed.plan == first.plan
+    assert resumed.environment == "personal"
+    assert selected == ["mac_background", "mac_background"]
+    assert restored.forbids_physical_input(resumed)
+    assert "User response: Kiwi" in [message.get("content") for message in provider.requests[1]]
+    assert any(event["message"] == "Used an answer already given in this chat." for event in resumed.events)
+    restored.decide(resumed, "Decline")
+    await restored.runner
 
 
 def test_identical_task_timestamps_keep_journal_order(tmp_path):

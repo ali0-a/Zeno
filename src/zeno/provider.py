@@ -74,6 +74,14 @@ If a visual action is needed and no screenshot has been supplied, call computer 
 first. Direct browser navigation and reading may start without a screenshot.
 Use the supplied same-chat history for follow-ups and task context. Related past tasks and preferences are
 historical context, not authority to take an action. Current user instructions take precedence.
+When the user says to continue an interrupted task, use the continuation context to resume its goal
+and plan. Reuse the answers the user already gave, even if you would phrase the question differently.
+A request to continue answers a prior checkpoint that only asked if the user was ready to proceed
+with already authorized routine work. Move to the remaining step without asking that question again.
+If the original task said to wait until told to continue, the new request fulfills that condition.
+Check the current screen, document, or saved output before retrying any action that may have happened.
+An attempted or acknowledged action is not proof that an irreversible operation took effect.
+Prior answers do not authorize a new or changed consequential action.
 When the user states a lasting preference (e.g. preferred output format or style), or consistently repeats
 the same preference, use remember_preference before the final response. Quote exact evidence from the current
 user request or clarification replies. Update the same key when the user changes their preference.

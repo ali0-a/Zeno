@@ -20,6 +20,12 @@ from zeno.trash import RETENTION_SECONDS
         ("Open Notes on my Mac.", True, False),
         ("Organize my Downloads folder.", True, False),
         ("Open Wikipedia and summarize artificial intelligence.", False, True),
+        ("Summarize https://example.com", False, True),
+        ("Read https://example.com/Users/shared?path=C:/docs", False, True),
+        ("Read http://example.com", False, True),
+        ("Read C:/work/ledger.csv", True, False),
+        ("Read D:\\Reports\\ledger.csv", True, False),
+        ("Open https://example.com in my existing Chrome session", True, False),
         ("Explain how to open Chrome on my Mac.", False, False),
         ("What is artificial intelligence?", False, False),
     ],
@@ -27,6 +33,9 @@ from zeno.trash import RETENTION_SECONDS
 def test_explicit_intents(prompt, personal, web):
     assert explicit_personal_intent(prompt) is personal
     assert explicit_web_intent(prompt) is web
+    if "://" in prompt or "ledger.csv" in prompt:
+        assert explicit_personal_intent(prompt, prefer_dedicated=True) is personal
+        assert explicit_web_intent(prompt, prefer_dedicated=True) is web
 
 
 async def test_personal_task_routes_automatically_and_next_task_returns_to_browser(tmp_path):

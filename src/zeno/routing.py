@@ -18,13 +18,13 @@ _APP = re.compile(
     re.I,
 )
 _PERSONAL = re.compile(
-    r"\b(?:my|this|the current|the existing)\s+(?:(?:own|actual|personal)\s+)?"
+    r"\b(?:my|this|the current|the existing)\s+(?:(?:own|actual|personal|existing)\s+)?"
     r"(?:mac(?:book)?|windows(?: (?:pc|computer|desktop|laptop))?|"
     r"computer|pc|laptop|desktop|machine|screen|mouse|keyboard|"
     r"browser|chrome|safari|downloads(?: folder)?|documents(?: folder)?|local files|files|installed apps?)\b"
     r"|\b(?:on|in)\s+(?:the\s+)?(?:finder|file explorer|windows explorer|notepad|textedit|apple notes|"
     r"system settings|windows settings|calculator|terminal|powershell|command prompt)\b"
-    r"|(?:/Users/|~/|[A-Za-z]:[\\/])",
+    r"|(?:/Users/|~/|\b[A-Za-z]:[\\/])",
     re.I,
 )
 _ACTION = re.compile(
@@ -37,13 +37,14 @@ _ACTION = re.compile(
 _WEB = re.compile(
     r"https?://|\b(?:wikipedia|research online|search the web|search online|visit (?:a|the) website)\b", re.I
 )
+_WEB_URL = re.compile(r"""https?://[^\s<>"'`]+""", re.I)
 _HOST_REFERENCE = re.compile(
-    r"\b(?:my|this|the current|the existing|the host)\s+(?:(?:own|actual|personal)\s+)?"
+    r"\b(?:my|this|the current|the existing|the host)\s+(?:(?:own|actual|personal|existing)\s+)?"
     r"(?:mac(?:book)?|windows(?: (?:pc|computer|desktop|laptop))?|"
     r"computer|pc|laptop|desktop|machine|screen|mouse|keyboard|"
     r"browser|chrome|safari|downloads(?: folder)?|documents(?: folder)?|local files|files|installed apps?)\b"
     r"|\b(?:on|using|from)\s+(?:my\s+|the\s+)?(?:macos|windows|personal computer|host computer)\b"
-    r"|(?:/Users/|[A-Za-z]:[\\/])",
+    r"|(?:/Users/|\b[A-Za-z]:[\\/])",
     re.I,
 )
 _EXPLICIT_DEDICATED = re.compile(
@@ -74,6 +75,8 @@ def explicit_personal_intent(prompt: str, prefer_dedicated: bool = False) -> boo
         return False
     if explicit_physical_cursor(prompt):
         return True
+    # A URL can contain path fragments that look like local directories or drives.
+    prompt = _WEB_URL.sub(" ", prompt)
     if _HOST_REFERENCE.fullmatch(re.sub(r"^(?:on|using|from)\s+", "", prompt, flags=re.I).rstrip(".!?")):
         return True
     if prefer_dedicated:
@@ -132,7 +135,7 @@ def explicit_physical_cursor(prompt: str) -> bool:
 def forbids_physical_cursor(prompt: str) -> bool:
     return bool(
         re.search(
-            r"\b(?:do not|don't|never|without|avoid|not)\b[^.!?]{0,60}"
+            r"\b(?:do not|don['’]t|never|without|avoid|not)\b[^.!?]{0,60}"
             r"\b(?:(?:physical|real|actual|my)\s+(?:mouse|cursor)|take over (?:my|the) screen)\b"
             r"|\b(?:keep|stay|only|entirely)\b[^.!?]{0,32}\bin the background\b"
             r"|\b(?:keep|leave)\s+my\s+(?:mouse|cursor)\s+free\b"

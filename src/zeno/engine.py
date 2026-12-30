@@ -297,6 +297,9 @@ class Engine:
     def user_texts(job: Job) -> list[str]:
         return [job.prompt, *[reply["answer"] for reply in job.replies]]
 
+    def forbids_physical_input(self, job: Job) -> bool:
+        return any(forbids_physical_cursor(text) for text in self.user_texts(job))
+
     def conversation_context(self, job: Job) -> dict:
         previous = [item for item in self.chat_jobs(job.chat_id) if item.id != job.id]
         turns = [
@@ -386,7 +389,9 @@ class Engine:
         job.pending = None
         await self.checkpoint(job)
         job.status = "running"
-        if action is None and job.answer and kind in {"approval", "question"}:
+        if job.answer and (
+            (action is None and kind in {"approval", "question"}) or forbids_physical_cursor(job.answer)
+        ):
             job.replies.append({"question": prompt, "answer": job.answer})
             self.persist(job)
         return job.answer
@@ -420,10 +425,9 @@ class Engine:
                 if job.stop.is_set():
                     raise Halt
                 try:
-                    use_background = (
-                        sys.platform in {"darwin", "win32"}
-                        and self.settings.prefer_background
-                        and not explicit_physical_cursor(job.prompt)
+                    use_background = sys.platform in {"darwin", "win32"} and (
+                        self.forbids_physical_input(job)
+                        or (self.settings.prefer_background and not explicit_physical_cursor(job.prompt))
                     )
                     background_backend = (
                         "mac_background" if sys.platform == "darwin" else "windows_background"
@@ -456,7 +460,7 @@ class Engine:
             self.settings.allow_native
             and self.desktop_selector is not None
             and job.mode == "autonomous"
-            and not forbids_physical_cursor(job.prompt)
+            and not self.forbids_physical_input(job)
         )
 
     async def continue_in_foreground(self, job: Job, target) -> str | None:
@@ -776,6 +780,15 @@ class Engine:
                                 raise LimitReached
                             if not job.resume.is_set() or revision != job.revision:
                                 result = "Screen changed. Action discarded; replan from the screenshot."
+                            elif (
+                                self.settings.backend == "native"
+                                and action.mutates
+                                and self.forbids_physical_input(job)
+                            ):
+                                result = (
+                                    "The user asked to keep their mouse free. No physical input was sent."
+                                )
+                                self.event(job, "denied", result)
                             elif (
                                 isinstance(self.desktop, NativeDesktop)
                                 and action.mutates

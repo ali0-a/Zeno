@@ -4,7 +4,7 @@ from types import SimpleNamespace
 from unittest.mock import AsyncMock, Mock
 
 import pytest
-from helpers import FakeDesktop, ScriptProvider, call, finished
+from helpers import FakeDesktop, ScriptProvider, call, finished, until
 from PIL import Image
 
 from zeno.config import Settings
@@ -202,9 +202,9 @@ async def test_background_open_waits_for_an_installed_app_window(monkeypatch, tm
         ("darwin", "mac_background", "Slack", "mac_background"),
     ],
 )
-@pytest.mark.parametrize("keep_mouse_free", [False, True])
+@pytest.mark.parametrize("mouse_policy", ["allowed", "prompt", "reply"])
 async def test_blocked_background_action_respects_task_autonomy(
-    tmp_path, monkeypatch, platform, backend, app, default_backend, keep_mouse_free
+    tmp_path, monkeypatch, platform, backend, app, default_backend, mouse_policy
 ):
     monkeypatch.setattr("zeno.engine.sys.platform", platform)
     monkeypatch.setattr(
@@ -239,8 +239,11 @@ async def test_blocked_background_action_respects_task_autonomy(
         foreground, "screenshot", AsyncMock(return_value=replace(virtual.frame, foreground_window=(123, 5)))
     )
     monkeypatch.setattr(foreground, "execute", AsyncMock())
-    actions = [call({"action": "click", "x": 50, "y": 60})]
-    if not keep_mouse_free:
+    actions = []
+    if mouse_policy == "reply":
+        actions.append(call({"kind": "question", "question": "May I use foreground input?"}, "ask_user"))
+    actions.append(call({"action": "click", "x": 50, "y": 60}))
+    if mouse_policy == "allowed":
         actions.extend(
             [
                 call({"action": "click", "x": 50, "y": 60}),
@@ -250,15 +253,18 @@ async def test_blocked_background_action_respects_task_autonomy(
     provider = ScriptProvider(*actions, finished("Task result"), finished("Next task"))
     engine = Engine(settings, start_desktop, provider, desktop_selector=select)
     prompt = f"Open {app} and draft some text"
-    if keep_mouse_free:
+    if mouse_policy == "prompt":
         prompt += ". Do not use my physical mouse."
     job = await engine.start(TaskRequest(prompt=prompt))
+    if mouse_policy == "reply":
+        await until(lambda: job.status == "awaiting_approval")
+        engine.decide(job, "Don’t use my mouse.")
     await engine.runner
 
     assert job.status == "completed" and job.summary == "Task result"
-    assert not any(event["kind"] == "approval" for event in job.events)
+    assert sum(event["kind"] == "approval" for event in job.events) == (mouse_policy == "reply")
     expected = [backend] if default_backend == "remote" else []
-    if keep_mouse_free:
+    if mouse_policy != "allowed":
         assert targets == expected
         foreground.focus_window.assert_not_awaited()
         foreground.execute.assert_not_awaited()
@@ -274,3 +280,24 @@ async def test_blocked_background_action_respects_task_autonomy(
         expected.append(default_backend)
     assert targets == expected
     assert settings.backend == default_backend
+
+
+async def test_mouse_restriction_reply_blocks_click_on_already_native_desktop(tmp_path, monkeypatch):
+    desktop = NativeDesktop()
+    monkeypatch.setattr(desktop, "screenshot", FakeDesktop().screenshot)
+    monkeypatch.setattr(desktop, "execute", AsyncMock())
+    provider = ScriptProvider(
+        call({"action": "screenshot"}),
+        call({"kind": "question", "question": "How should I continue?"}, "ask_user"),
+        call({"action": "click", "x": 50, "y": 60}),
+        finished("Done"),
+    )
+    engine = Engine(Settings(data_dir=tmp_path, backend="native"), desktop, provider)
+    job = await engine.start(TaskRequest(prompt="Inspect this screen and wait for my instruction."))
+    await until(lambda: job.status == "awaiting_approval")
+    engine.decide(job, "Don't use my mouse.")
+    await engine.runner
+
+    assert job.status == "completed"
+    assert all(not invocation.args[0].mutates for invocation in desktop.execute.await_args_list)
+    assert any(event["kind"] == "denied" for event in job.events)

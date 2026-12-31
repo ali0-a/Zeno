@@ -1,17 +1,20 @@
 import io
 import sys
+from dataclasses import replace
 from pathlib import Path
 from types import SimpleNamespace
+from unittest.mock import AsyncMock
 
 import pytest
 from fastapi.testclient import TestClient
-from helpers import FakeDesktop, ScriptProvider
+from helpers import FakeDesktop, ScriptProvider, call, finished, until
 from PIL import Image
 
 from zeno.app import create_app
 from zeno.config import Settings
-from zeno.desktop import NativeDesktop, decode_frame
-from zeno.schemas import Action, Frame
+from zeno.desktop import DesktopError, NativeDesktop, decode_frame
+from zeno.engine import Engine
+from zeno.schemas import Action, Frame, TaskRequest
 
 
 class StubMac(NativeDesktop):
@@ -175,3 +178,51 @@ def test_mac_click_accepts_animation_away_from_the_target():
     assert NativeDesktop.same_screen(before, frame("red", "white"), click)
     assert not NativeDesktop.same_screen(before, frame("red", "blue"), click)
     assert not NativeDesktop.same_screen(before, frame("black", "white", (123, 6)), click)
+
+
+@pytest.mark.parametrize("restorable", [True, False])
+async def test_dashboard_reply_returns_to_exact_foreground_window(tmp_path, monkeypatch, restorable):
+    monkeypatch.setattr("zeno.engine.sys.platform", "darwin")
+    desktop = NativeDesktop()
+    target = (123, 5)
+    wrong_window = (123, 6)
+    foreground = target
+    fixture = FakeDesktop().frame
+
+    async def capture():
+        return replace(fixture, foreground_window=foreground)
+
+    async def restore(pid, window_id):
+        nonlocal foreground
+        assert (pid, window_id) == target
+        if not restorable:
+            raise DesktopError("The selected window has closed.")
+        foreground = target
+
+    monkeypatch.setattr(desktop, "installed_mac_apps", lambda: {"textedit": Path("/TextEdit.app")})
+    monkeypatch.setattr(desktop, "mac_app", AsyncMock(return_value={"opened": "TextEdit", "pid": target[0]}))
+    monkeypatch.setattr(desktop, "screenshot", capture)
+    monkeypatch.setattr(desktop, "foreground_window", lambda: foreground)
+    monkeypatch.setattr(desktop, "focus_window", AsyncMock(side_effect=restore))
+    monkeypatch.setattr(desktop, "execute", AsyncMock())
+    provider = ScriptProvider(
+        call({"kind": "question", "question": "What should I type?"}, "ask_user"),
+        call({"action": "type", "text": "Fixture"}),
+        finished("Done"),
+    )
+    engine = Engine(Settings(data_dir=tmp_path, backend="native", allow_native=True), desktop, provider)
+    job = await engine.start(TaskRequest(prompt="Open TextEdit on my Mac."))
+    await until(lambda: job.status == "awaiting_approval")
+    foreground = wrong_window
+    engine.decide(job, "Fixture")
+    await engine.runner
+
+    desktop.focus_window.assert_awaited_once_with(*target)
+    if restorable:
+        assert job.status == "completed"
+        desktop.execute.assert_awaited_once_with(Action(action="type", text="Fixture"))
+        assert any("Returned to the original app window" in event["message"] for event in job.events)
+    else:
+        assert job.status == "failed"
+        assert "No further input was sent" in job.summary
+        desktop.execute.assert_not_awaited()

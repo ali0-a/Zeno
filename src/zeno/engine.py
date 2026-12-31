@@ -77,6 +77,7 @@ class Job:
     resume: asyncio.Event = field(default_factory=asyncio.Event)
     decision: asyncio.Event = field(default_factory=asyncio.Event)
     answer: str = ""
+    reply_revision: int = 0
     created: float = field(default_factory=time.time)
     deadline: float = 0
     revision: int = 0
@@ -557,6 +558,37 @@ class Engine:
             self.event(job, "routing", f"Continuing in {target.app} using foreground input.")
             return None
 
+    async def observe_after_reply(self, job: Job, window: tuple[int, int]) -> Frame:
+        await self.checkpoint(job)
+        async with self.control_lock:
+            if job.stop.is_set():
+                raise Halt
+            if time.monotonic() >= job.deadline:
+                raise LimitReached
+            desktop = self.desktop
+            if (
+                self.settings.backend != "native"
+                or not isinstance(desktop, NativeDesktop)
+                or self.forbids_physical_input(job)
+                or not job.resume.is_set()
+            ):
+                return await desktop.screenshot()
+            if await asyncio.to_thread(desktop.foreground_window) != window:
+                try:
+                    await desktop.focus_window(*window)
+                except DesktopError as error:
+                    raise DesktopError(
+                        f"Could not return to the original window after your reply. {error} "
+                        "No further input was sent."
+                    ) from None
+                self.event(job, "routing", "Returned to the original app window after your reply.")
+            frame = await desktop.screenshot()
+            if frame.foreground_window != window:
+                raise DesktopError(
+                    "The original window lost focus after your reply. No further input was sent."
+                )
+            return frame
+
     async def infer(self, job: Job, messages: list[dict]) -> dict:
         call = asyncio.create_task(self.provider.complete(messages))
         stop = asyncio.create_task(job.stop.wait())
@@ -647,6 +679,7 @@ class Engine:
         unchanged_background_click = None
         foreground_pid = None
         foreground_window_id = None
+        window_to_restore = None
         try:
             messages.extend(self.attached_messages(job))
             routing_prompt = self.routing_prompt(job)
@@ -736,7 +769,11 @@ class Engine:
                 observed_frame = None
                 if job.used_computer:
                     try:
-                        observed_frame = await self.desktop.screenshot()
+                        if window_to_restore is None:
+                            observed_frame = await self.desktop.screenshot()
+                        else:
+                            observed_frame = await self.observe_after_reply(job, window_to_restore)
+                            window_to_restore = None
                     except BackgroundActionUnavailable:
                         if (
                             not self.desktop.background
@@ -808,7 +845,15 @@ class Engine:
                         or kind not in ("approval", "question")
                     ):
                         raise ValueError("Invalid approval request.")
+                    reply_revision = job.reply_revision
                     answer = await self.ask(job, question.strip()[:2000], kind=kind)
+                    if (
+                        job.reply_revision != reply_revision
+                        and self.settings.backend == "native"
+                        and observed_frame is not None
+                        and not self.forbids_physical_input(job)
+                    ):
+                        window_to_restore = observed_frame.foreground_window
                     result = "User response: " + answer
                 elif name == "computer":
                     action = Action.model_validate(arguments)
@@ -839,6 +884,15 @@ class Engine:
                             kind="action",
                         )
                         approved = answer.strip().lower() in {"approve", "yes"}
+                        if (
+                            self.settings.backend == "native"
+                            and observed_frame is not None
+                            and not self.forbids_physical_input(job)
+                        ):
+                            window_to_restore = observed_frame.foreground_window
+                            if approved and window_to_restore is not None:
+                                await self.observe_after_reply(job, window_to_restore)
+                                window_to_restore = None
                     if needs_observation:
                         result = "Observe the personal computer before sending input. No action executed."
                     elif not approved:
@@ -1139,6 +1193,7 @@ class Engine:
         if job.status != "awaiting_approval" or job.decision.is_set():
             raise ValueError("No pending approval request.")
         job.answer = answer[:4000]
+        job.reply_revision += 1
         job.decision.set()
 
     def enable_autonomy(self, job: Job) -> None:
